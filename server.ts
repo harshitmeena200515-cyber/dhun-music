@@ -350,7 +350,11 @@ function getYouTubeApiKey(): string {
 
 // ==================== EXPRESS APP & API ROUTES ====================
 
-async function createServer() {
+/**
+ * Creates the Express application with all `/api/*` routes registered,
+ * suitable for both local/container server execution and Vercel serverless.
+ */
+export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '256kb' }));
@@ -726,6 +730,12 @@ async function createServer() {
     }
   });
 
+  return app;
+}
+
+async function createServer() {
+  const app = createApiApp();
+
   // ==================== VITE DEV / PROD STATIC MOUNTING ====================
 
   if (!IS_PROD) {
@@ -753,4 +763,10 @@ async function createServer() {
   });
 }
 
-void createServer();
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isMainModule && !process.env.VERCEL) {
+  void createServer();
+}
