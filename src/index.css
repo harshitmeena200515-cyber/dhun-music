@@ -1,0 +1,222 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --dhun-primary: #D0BCFF;
+  --dhun-on-primary: #3C0091;
+  --dhun-primary-container: #A078FF;
+  --dhun-on-primary-container: #14003B;
+  --dhun-secondary: #FFAFD3;
+  --dhun-on-secondary: #620040;
+  --dhun-secondary-container: #85145A;
+  --dhun-on-secondary-container: #FF93C8;
+  --dhun-tertiary: #FFB869;
+  --dhun-error: #FFB4AB;
+  --dhun-error-container: #93000A;
+  --dhun-on-error-container: #FFDAD6;
+
+  --dhun-surface: #15121E;
+  --dhun-surface-lowest: #0F0C18;
+  --dhun-surface-low: #1D1A26;
+  --dhun-surface-container: #211E2A;
+  --dhun-surface-high: #2C2835;
+  --dhun-surface-highest: #373340;
+  --dhun-on-surface: #E7DFF1;
+  --dhun-on-surface-variant: #CBC3D7;
+  --dhun-outline: #958EA0;
+  --dhun-outline-variant: #494454;
+}
+
+[data-surface="amoled"] {
+  --dhun-surface: #050408;
+  --dhun-surface-lowest: #000000;
+  --dhun-surface-low: #0D0B12;
+  --dhun-surface-container: #13101A;
+  --dhun-surface-high: #1B1724;
+  --dhun-surface-highest: #262131;
+  --dhun-outline-variant: #342E40;
+}
+
+[data-accent="rose"] {
+  --dhun-primary: #FFAFD3;
+  --dhun-on-primary: #620040;
+  --dhun-primary-container: #85145A;
+  --dhun-on-primary-container: #FF93C8;
+  --dhun-secondary: #D0BCFF;
+  --dhun-on-secondary: #3C0091;
+  --dhun-secondary-container: #5326A8;
+  --dhun-on-secondary-container: #EADDFF;
+}
+
+@theme {
+  --color-dark-primary: var(--dhun-primary);
+  --color-dark-on-primary: var(--dhun-on-primary);
+  --color-dark-primary-container: var(--dhun-primary-container);
+  --color-dark-on-primary-container: var(--dhun-on-primary-container);
+  --color-dark-secondary: var(--dhun-secondary);
+  --color-dark-on-secondary: var(--dhun-on-secondary);
+  --color-dark-secondary-container: var(--dhun-secondary-container);
+  --color-dark-on-secondary-container: var(--dhun-on-secondary-container);
+  --color-dark-tertiary: var(--dhun-tertiary);
+  --color-dark-error: var(--dhun-error);
+  --color-dark-error-container: var(--dhun-error-container);
+  --color-dark-on-error-container: var(--dhun-on-error-container);
+
+  --color-dark-surface: var(--dhun-surface);
+  --color-dark-surface-container-lowest: var(--dhun-surface-lowest);
+  --color-dark-surface-container-low: var(--dhun-surface-low);
+  --color-dark-surface-container: var(--dhun-surface-container);
+  --color-dark-surface-container-high: var(--dhun-surface-high);
+  --color-dark-surface-container-highest: var(--dhun-surface-highest);
+  --color-dark-on-surface: var(--dhun-on-surface);
+  --color-dark-on-surface-variant: var(--dhun-on-surface-variant);
+  --color-dark-outline: var(--dhun-outline);
+  --color-dark-outline-variant: var(--dhun-outline-variant);
+
+  --font-display: "Bodoni Moda", Georgia, serif;
+  --font-headline: "Bodoni Moda", Georgia, serif;
+  --font-title: "Raleway", system-ui, sans-serif;
+  --font-body: "Raleway", system-ui, sans-serif;
+  --font-label: "Raleway", system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, monospace;
+
+  --text-display-lg-mobile: 30px;
+  --text-display-lg-mobile--line-height: 36px;
+  --text-display-lg-mobile--letter-spacing: -0.25px;
+  --text-display-lg-mobile--font-weight: 700;
+
+  --text-headline-lg-mobile: 24px;
+  --text-headline-lg-mobile--line-height: 30px;
+  --text-headline-lg-mobile--letter-spacing: -0.15px;
+  --text-headline-lg-mobile--font-weight: 600;
+
+  --text-headline-md: 22px;
+  --text-headline-md--line-height: 28px;
+  --text-headline-md--letter-spacing: 0px;
+  --text-headline-md--font-weight: 600;
+
+  --text-title-lg: 18px;
+  --text-title-lg--line-height: 24px;
+  --text-title-lg--letter-spacing: 0px;
+  --text-title-lg--font-weight: 600;
+
+  --text-title-md: 15px;
+  --text-title-md--line-height: 20px;
+  --text-title-md--letter-spacing: 0.1px;
+  --text-title-md--font-weight: 600;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 20px;
+  --text-body-md--letter-spacing: 0.15px;
+  --text-body-md--font-weight: 400;
+
+  --text-body-sm: 12px;
+  --text-body-sm--line-height: 16px;
+  --text-body-sm--letter-spacing: 0.2px;
+  --text-body-sm--font-weight: 400;
+
+  --text-label-lg: 13px;
+  --text-label-lg--line-height: 18px;
+  --text-label-lg--letter-spacing: 0.3px;
+  --text-label-lg--font-weight: 600;
+
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 14px;
+  --text-label-sm--letter-spacing: 0.4px;
+  --text-label-sm--font-weight: 600;
+
+  --text-mono-sm: 11px;
+  --text-mono-sm--line-height: 14px;
+  --text-mono-sm--letter-spacing: 0.2px;
+  --text-mono-sm--font-weight: 500;
+}
+
+@layer base {
+  html, body {
+    background-color: #090710;
+    color: var(--dhun-on-surface);
+    font-family: var(--font-body);
+    margin: 0;
+    padding: 0;
+  }
+
+  button, a, input, textarea {
+    outline-color: var(--dhun-primary);
+  }
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  user-select: none;
+}
+
+.icon-filled {
+  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom tactile range sliders */
+input[type="range"].dhun-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+input[type="range"].dhun-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--dhun-surface-highest);
+}
+input[type="range"].dhun-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--dhun-primary);
+  border: 2px solid var(--dhun-on-primary);
+  margin-top: -5px;
+  cursor: pointer;
+}
+input[type="range"].dhun-range::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--dhun-surface-highest);
+}
+input[type="range"].dhun-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--dhun-primary);
+  border: 2px solid var(--dhun-on-primary);
+  cursor: pointer;
+}
+
+.lite-ui *,
+.lite-ui *::before,
+.lite-ui *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

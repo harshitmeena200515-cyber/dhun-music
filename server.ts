@@ -1,0 +1,756 @@
+import 'dotenv/config';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// ==================== IN-MEMORY CACHE & RATE LIMITER ====================
+
+interface CacheEntry<T> {
+  expiresAt: number;
+  data: T;
+}
+
+const responseCache = new Map<string, CacheEntry<unknown>>();
+const MAX_CACHE_ENTRIES = 200;
+
+function getCached<T>(key: string): T | null {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry.data as T;
+}
+
+function setCached<T>(key: string, data: T, ttlMs: number): void {
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = responseCache.keys().next().value;
+    if (firstKey) responseCache.delete(firstKey);
+  }
+  responseCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+// Fixed-window per-IP rate limiter to protect external API quotas
+const rateWindowMap = new Map<string, { count: number; resetAt: number }>();
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${req.path}:${ip}`;
+    const now = Date.now();
+    const record = rateWindowMap.get(key);
+
+    if (!record || now > record.resetAt) {
+      rateWindowMap.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+
+    if (record.count >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((record.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: 'Too many requests. Please wait a moment before trying again.',
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+
+    record.count += 1;
+    next();
+  };
+}
+
+// ==================== YOUTUBE QUOTA TRACKER & CIRCUIT BREAKER ====================
+
+let ytQuotaDate = new Date().toISOString().slice(0, 10);
+let ytQuotaUsedUnits = 0;
+let ytQuotaCooldownUntilMs = 0;
+const YT_DAILY_QUOTA_LIMIT = 10000;
+
+function resetQuotaIfNewDay(): void {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== ytQuotaDate) {
+    ytQuotaDate = today;
+    ytQuotaUsedUnits = 0;
+    ytQuotaCooldownUntilMs = 0;
+  }
+}
+
+function addYouTubeQuotaUnits(units: number): void {
+  resetQuotaIfNewDay();
+  ytQuotaUsedUnits += units;
+}
+
+function markYouTubeQuotaExhausted(): void {
+  resetQuotaIfNewDay();
+  // Cooldown 15 minutes so we never hammer Google with automatic retries on quota exhaustion
+  ytQuotaCooldownUntilMs = Date.now() + 15 * 60_000;
+}
+
+function isYouTubeQuotaInCooldown(): boolean {
+  resetQuotaIfNewDay();
+  return ytQuotaCooldownUntilMs > Date.now();
+}
+
+function getYouTubeQuotaSnapshot() {
+  resetQuotaIfNewDay();
+  const exhausted = isYouTubeQuotaInCooldown() || ytQuotaUsedUnits >= YT_DAILY_QUOTA_LIMIT;
+  return {
+    usedUnits: ytQuotaUsedUnits,
+    dailyLimitUnits: YT_DAILY_QUOTA_LIMIT,
+    exhausted,
+    cooldownUntil:
+      ytQuotaCooldownUntilMs > Date.now()
+        ? new Date(ytQuotaCooldownUntilMs).toISOString()
+        : null,
+  };
+}
+
+// ==================== HELPERS & SANITIZATION ====================
+
+const ALLOWED_REGIONS = new Set(['IN', 'US', 'GB', 'AE', 'CA', 'AU', 'PK', 'BD']);
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const PAGE_TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+const CURATED_MUSIC_SUGGESTIONS = [
+  'Arijit Singh hits',
+  'AR Rahman classics',
+  'Shreya Ghoshal acoustic',
+  'Diljit Dosanjh latest',
+  'Pritam Bollywood songs',
+  'AP Dhillon',
+  'Anuv Jain indie',
+  'Prateek Kuhad',
+  'Coke Studio India',
+  'Lo-Fi Hindi beats',
+  'Indian Classical Raga Yaman',
+  'Sufi Ghazal live',
+  'Karan Aujla',
+  'Atif Aslam unplugged',
+  'The Weeknd',
+  'Coldplay live',
+  'Midnight Chill Acoustic',
+  'Monsoon Indie Hindi',
+  'Punjabi Pop 2026',
+  'Bollywood Unplugged Sessions',
+];
+
+function parseIsoDurationSec(iso: string | undefined): number {
+  if (!iso) return 0;
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(iso);
+  if (!match) return 0;
+  const h = Number(match[1] || 0);
+  const m = Number(match[2] || 0);
+  const s = Number(match[3] || 0);
+  return h * 3600 + m * 60 + s;
+}
+
+function formatCompactCount(raw: string | number | undefined): string {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+function sanitizeRegion(raw: unknown): string {
+  const code = String(raw || 'IN').trim().toUpperCase();
+  return ALLOWED_REGIONS.has(code) ? code : 'IN';
+}
+
+function sanitizeMaxResults(raw: unknown, fallback: number, maxCap: number): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(1, Math.min(maxCap, Math.floor(parsed)));
+}
+
+function sanitizeQuery(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .slice(0, 100);
+}
+
+function sanitizePageToken(raw: unknown): string | null {
+  const token = String(raw || '').trim();
+  if (!token) return null;
+  return PAGE_TOKEN_RE.test(token) ? token : null;
+}
+
+interface NormalizedYouTubeItem {
+  videoId: string;
+  title: string;
+  channelTitle: string;
+  channelId: string;
+  thumbnail: string;
+  publishedAt: string;
+  durationSec: number;
+  isShort: boolean;
+  isLive: boolean;
+  embeddable: boolean;
+  viewCount: number;
+  viewsLabel: string;
+  watchUrl: string;
+  regionCode: string;
+  source: 'youtube';
+}
+
+interface YouTubeApiVideoRecord {
+  id?: string | { videoId?: string };
+  snippet?: {
+    title?: string;
+    channelTitle?: string;
+    channelId?: string;
+    publishedAt?: string;
+    liveBroadcastContent?: string;
+    thumbnails?: {
+      high?: { url?: string };
+      medium?: { url?: string };
+      default?: { url?: string };
+    };
+  };
+  contentDetails?: {
+    duration?: string;
+  };
+  statistics?: {
+    viewCount?: string;
+  };
+  status?: {
+    embeddable?: boolean;
+  };
+}
+
+interface YouTubeErrorPayload {
+  error?: {
+    code?: number;
+    message?: string;
+    errors?: Array<{ reason?: string; message?: string }>;
+  };
+}
+
+function normalizeYouTubeRecord(
+  item: YouTubeApiVideoRecord,
+  regionCode: string,
+): NormalizedYouTubeItem | null {
+  const rawId = typeof item.id === 'string' ? item.id : item.id?.videoId || '';
+  if (!VIDEO_ID_RE.test(rawId)) return null;
+
+  const durationSec = parseIsoDurationSec(item.contentDetails?.duration);
+  const viewCount = Number(item.statistics?.viewCount || 0) || 0;
+  const isLive =
+    item.snippet?.liveBroadcastContent === 'live' ||
+    (item.contentDetails?.duration === 'P0D' && durationSec === 0);
+  const thumb =
+    item.snippet?.thumbnails?.high?.url ||
+    item.snippet?.thumbnails?.medium?.url ||
+    item.snippet?.thumbnails?.default?.url ||
+    '';
+
+  return {
+    videoId: rawId,
+    title: item.snippet?.title || 'Untitled Music Video',
+    channelTitle: item.snippet?.channelTitle || 'YouTube Artist',
+    channelId: item.snippet?.channelId || '',
+    thumbnail: thumb,
+    publishedAt: item.snippet?.publishedAt || '',
+    durationSec,
+    isShort: !isLive && durationSec > 0 && durationSec <= 60,
+    isLive,
+    embeddable: item.status?.embeddable !== false,
+    viewCount,
+    viewsLabel: viewCount > 0 ? `${formatCompactCount(viewCount)} views` : '',
+    watchUrl: `https://www.youtube.com/watch?v=${rawId}`,
+    regionCode,
+    source: 'youtube',
+  };
+}
+
+function classifyYouTubeApiError(
+  httpStatus: number,
+  payload: YouTubeErrorPayload,
+): { status: number; code: string; error: string } {
+  const reason = payload.error?.errors?.[0]?.reason || '';
+  const msg = (payload.error?.message || '').toLowerCase();
+
+  if (
+    reason === 'quotaExceeded' ||
+    reason === 'dailyLimitExceeded' ||
+    reason === 'rateLimitExceeded' ||
+    msg.includes('quota')
+  ) {
+    markYouTubeQuotaExhausted();
+    return {
+      status: 429,
+      code: 'YOUTUBE_QUOTA_EXCEEDED',
+      error:
+        'YouTube Data API daily quota limit reached (10,000 units/day). Automatic retries are paused—your local music library remains fully playable.',
+    };
+  }
+
+  if (
+    reason === 'keyInvalid' ||
+    reason === 'accessNotConfigured' ||
+    reason === 'ipRefererBlocked' ||
+    msg.includes('api key not valid') ||
+    httpStatus === 400 ||
+    httpStatus === 403
+  ) {
+    return {
+      status: 403,
+      code: 'YOUTUBE_KEY_INVALID',
+      error:
+        'YouTube API key is invalid or YouTube Data API v3 is not enabled for this key. Verify YOUTUBE_API_KEY in .env or Secrets.',
+    };
+  }
+
+  return {
+    status: 502,
+    code: 'YOUTUBE_API_ERROR',
+    error: 'Unable to fetch results from YouTube Data API v3 right now. Please try again later.',
+  };
+}
+
+interface NormalizedInstagramAudioItem {
+  id: string;
+  title: string;
+  artistName: string;
+  audioType: 'music' | 'original_sound';
+  durationSec: number;
+  coverArtwork: string;
+  isExplicit: boolean;
+  trendingRank?: number;
+}
+
+function getYouTubeApiKey(): string {
+  const direct = process.env.YOUTUBE_API_KEY;
+  const fallbackKey =
+    direct !== undefined
+      ? direct
+      : Object.entries(process.env).find(([k]) => k.toLowerCase() === 'youtube_api_key')?.[1];
+
+  let cleaned = (fallbackKey || '').trim().replace(/^['"]|['"]$/g, '');
+  if (/^youtube_api_key\s*=/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^youtube_api_key\s*=/i, '').trim().replace(/^['"]|['"]$/g, '');
+  }
+  if (!cleaned || /PASTE_YOUR|YOUR_.*KEY/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
+// ==================== EXPRESS APP & API ROUTES ====================
+
+async function createServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '256kb' }));
+
+  const mediaLimiter = createRateLimiter(35, 60_000);
+  const searchLimiter = createRateLimiter(18, 60_000);
+
+  // 1. Configuration & Quota Status (never exposes secret values)
+  app.get('/api/media/status', (_req: Request, res: Response) => {
+    const youtubeConfigured = Boolean(getYouTubeApiKey());
+    const instagramConfigured = Boolean(
+      process.env.META_ACCESS_TOKEN?.trim() && process.env.IG_BUSINESS_ACCOUNT_ID?.trim(),
+    );
+
+    res.json({
+      youtube: {
+        configured: youtubeConfigured,
+        quota: getYouTubeQuotaSnapshot(),
+      },
+      instagram: {
+        configured: instagramConfigured,
+        hasAccessToken: Boolean(process.env.META_ACCESS_TOKEN?.trim()),
+        hasAccountId: Boolean(process.env.IG_BUSINESS_ACCOUNT_ID?.trim()),
+      },
+    });
+  });
+
+  // 2. Zero-Quota Search Suggestions (0 API units — protects 100-unit search.list budget)
+  app.get('/api/media/youtube/suggestions', (req: Request, res: Response) => {
+    const q = sanitizeQuery(req.query.q).toLowerCase();
+    if (!q) {
+      res.json({ suggestions: CURATED_MUSIC_SUGGESTIONS.slice(0, 8) });
+      return;
+    }
+
+    const matched = CURATED_MUSIC_SUGGESTIONS.filter((s) => s.toLowerCase().includes(q));
+    const derived = [
+      `${q} official song`,
+      `${q} acoustic live`,
+      `${q} full album`,
+      `${q} slowed reverb`,
+    ];
+
+    const merged = Array.from(new Set([...matched, ...derived])).slice(0, 6);
+    res.json({ suggestions: merged });
+  });
+
+  // 3. YouTube Data API v3 — Trending Music Charts (1 quota unit/page, 10-min cache)
+  app.get('/api/media/youtube/trending', mediaLimiter, async (req: Request, res: Response) => {
+    const apiKey = getYouTubeApiKey();
+    if (!apiKey) {
+      res.status(503).json({
+        code: 'YOUTUBE_NOT_CONFIGURED',
+        error: 'YOUTUBE_API_KEY is not configured on the server. Add it in .env or Secrets.',
+      });
+      return;
+    }
+
+    const regionCode = sanitizeRegion(req.query.region);
+    const maxResults = sanitizeMaxResults(req.query.maxResults, 16, 25);
+    const pageToken = sanitizePageToken(req.query.pageToken);
+    const cacheKey = `yt:trending:${regionCode}:${maxResults}:${pageToken || 'first'}`;
+
+    const cached = getCached<{
+      items: NormalizedYouTubeItem[];
+      nextPageToken: string | null;
+      totalResults: number;
+      fetchedAt: string;
+    }>(cacheKey);
+    if (cached) {
+      res.json({ ...cached, cached: true, quota: getYouTubeQuotaSnapshot() });
+      return;
+    }
+
+    if (isYouTubeQuotaInCooldown() || getYouTubeQuotaSnapshot().usedUnits + 1 > YT_DAILY_QUOTA_LIMIT) {
+      res.status(429).json({
+        code: 'YOUTUBE_QUOTA_EXCEEDED',
+        error:
+          'YouTube Data API daily quota limit reached. Automatic retries are paused to protect quota.',
+        quota: getYouTubeQuotaSnapshot(),
+      });
+      return;
+    }
+
+    try {
+      const url = new URL('https://www.googleapis.com/youtube/v3/videos');
+      url.searchParams.set('part', 'snippet,contentDetails,statistics,status');
+      url.searchParams.set('chart', 'mostPopular');
+      url.searchParams.set('videoCategoryId', '10'); // Music category
+      url.searchParams.set('regionCode', regionCode);
+      url.searchParams.set('maxResults', String(maxResults));
+      if (pageToken) {
+        url.searchParams.set('pageToken', pageToken);
+      }
+      url.searchParams.set('key', apiKey);
+
+      const apiRes = await fetch(url.toString(), {
+        signal: AbortSignal.timeout(10_000),
+      });
+      addYouTubeQuotaUnits(1);
+
+      if (!apiRes.ok) {
+        const errBody = (await apiRes.json().catch(() => ({}))) as YouTubeErrorPayload;
+        const classified = classifyYouTubeApiError(apiRes.status, errBody);
+        res.status(classified.status).json({
+          code: classified.code,
+          error: classified.error,
+          quota: getYouTubeQuotaSnapshot(),
+        });
+        return;
+      }
+
+      const payload = (await apiRes.json()) as {
+        items?: YouTubeApiVideoRecord[];
+        nextPageToken?: string;
+        pageInfo?: { totalResults?: number };
+      };
+      const items = (payload.items || [])
+        .map((it) => normalizeYouTubeRecord(it, regionCode))
+        .filter((it): it is NormalizedYouTubeItem => Boolean(it));
+
+      const result = {
+        items,
+        nextPageToken: payload.nextPageToken || null,
+        totalResults: payload.pageInfo?.totalResults || items.length,
+        fetchedAt: new Date().toISOString(),
+      };
+      setCached(cacheKey, result, 10 * 60_000);
+      res.json({ ...result, cached: false, quota: getYouTubeQuotaSnapshot() });
+    } catch {
+      res.status(502).json({
+        code: 'YOUTUBE_NETWORK_ERROR',
+        error: 'Could not reach YouTube Data API v3. Check your internet connection and retry.',
+      });
+    }
+  });
+
+  // 4. YouTube Data API v3 — Paginated Music Search (100 + 1 quota units/page, 15-min cache)
+  app.get('/api/media/youtube/search', searchLimiter, async (req: Request, res: Response) => {
+    const q = sanitizeQuery(req.query.q);
+    if (q.length < 2) {
+      res.status(400).json({
+        code: 'INVALID_QUERY',
+        error: 'Enter at least 2 characters to search YouTube music.',
+      });
+      return;
+    }
+
+    const apiKey = getYouTubeApiKey();
+    if (!apiKey) {
+      res.status(503).json({
+        code: 'YOUTUBE_NOT_CONFIGURED',
+        error: 'YOUTUBE_API_KEY is not configured on the server. Add it in .env or Secrets.',
+      });
+      return;
+    }
+
+    const regionCode = sanitizeRegion(req.query.region);
+    const maxResults = sanitizeMaxResults(req.query.maxResults, 12, 20);
+    const pageToken = sanitizePageToken(req.query.pageToken);
+    const cacheKey = `yt:search:${regionCode}:${maxResults}:${pageToken || 'first'}:${q.toLowerCase()}`;
+
+    const cached = getCached<{
+      items: NormalizedYouTubeItem[];
+      nextPageToken: string | null;
+      totalResults: number;
+      fetchedAt: string;
+    }>(cacheKey);
+    if (cached) {
+      res.json({ ...cached, cached: true, quota: getYouTubeQuotaSnapshot() });
+      return;
+    }
+
+    if (
+      isYouTubeQuotaInCooldown() ||
+      getYouTubeQuotaSnapshot().usedUnits + 101 > YT_DAILY_QUOTA_LIMIT
+    ) {
+      res.status(429).json({
+        code: 'YOUTUBE_QUOTA_EXCEEDED',
+        error:
+          'Daily YouTube search quota reached (search.list costs 100 units/page). Try cached searches, trending charts, or local music.',
+        quota: getYouTubeQuotaSnapshot(),
+      });
+      return;
+    }
+
+    try {
+      const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+      searchUrl.searchParams.set('part', 'snippet');
+      searchUrl.searchParams.set('type', 'video');
+      searchUrl.searchParams.set('videoCategoryId', '10'); // Music
+      searchUrl.searchParams.set('videoEmbeddable', 'true'); // Prefer playable embedded videos
+      searchUrl.searchParams.set('regionCode', regionCode);
+      searchUrl.searchParams.set('maxResults', String(maxResults));
+      searchUrl.searchParams.set('q', q);
+      if (pageToken) {
+        searchUrl.searchParams.set('pageToken', pageToken);
+      }
+      searchUrl.searchParams.set('key', apiKey);
+
+      const searchRes = await fetch(searchUrl.toString(), {
+        signal: AbortSignal.timeout(10_000),
+      });
+      addYouTubeQuotaUnits(100);
+
+      if (!searchRes.ok) {
+        const errBody = (await searchRes.json().catch(() => ({}))) as YouTubeErrorPayload;
+        const classified = classifyYouTubeApiError(searchRes.status, errBody);
+        res.status(classified.status).json({
+          code: classified.code,
+          error: classified.error,
+          quota: getYouTubeQuotaSnapshot(),
+        });
+        return;
+      }
+
+      const searchData = (await searchRes.json()) as {
+        items?: YouTubeApiVideoRecord[];
+        nextPageToken?: string;
+        pageInfo?: { totalResults?: number };
+      };
+      const rawSearchItems = searchData.items || [];
+      const ids = rawSearchItems
+        .map((it) => (typeof it.id === 'string' ? it.id : it.id?.videoId || ''))
+        .filter((id) => VIDEO_ID_RE.test(id));
+
+      let items: NormalizedYouTubeItem[] = [];
+
+      if (ids.length > 0) {
+        // Batched videos.list costs only 1 quota unit for up to 50 video IDs
+        const detailsUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+        detailsUrl.searchParams.set('part', 'snippet,contentDetails,statistics,status');
+        detailsUrl.searchParams.set('id', ids.join(','));
+        detailsUrl.searchParams.set('key', apiKey);
+
+        const detailsRes = await fetch(detailsUrl.toString(), {
+          signal: AbortSignal.timeout(10_000),
+        });
+        addYouTubeQuotaUnits(1);
+
+        if (detailsRes.ok) {
+          const detailsData = (await detailsRes.json()) as { items?: YouTubeApiVideoRecord[] };
+          const detailById = new Map<string, NormalizedYouTubeItem>();
+          for (const rec of detailsData.items || []) {
+            const norm = normalizeYouTubeRecord(rec, regionCode);
+            if (norm) detailById.set(norm.videoId, norm);
+          }
+          // Preserve YouTube relevance order from search.list
+          items = ids
+            .map((id) => detailById.get(id))
+            .filter((it): it is NormalizedYouTubeItem => Boolean(it));
+        } else {
+          // Graceful fallback to snippet-only metadata if detail enrichment fails
+          items = rawSearchItems
+            .map((it) => normalizeYouTubeRecord(it, regionCode))
+            .filter((it): it is NormalizedYouTubeItem => Boolean(it));
+        }
+      }
+
+      const result = {
+        items,
+        nextPageToken: searchData.nextPageToken || null,
+        totalResults: searchData.pageInfo?.totalResults || items.length,
+        fetchedAt: new Date().toISOString(),
+      };
+      setCached(cacheKey, result, 15 * 60_000);
+      res.json({ ...result, cached: false, quota: getYouTubeQuotaSnapshot() });
+    } catch {
+      res.status(502).json({
+        code: 'YOUTUBE_NETWORK_ERROR',
+        error: 'Could not reach YouTube Data API v3. Check your internet connection and retry.',
+      });
+    }
+  });
+
+  // 5. Official Instagram Music Discovery (Meta Graph API — GET /ig_audio, metadata only)
+  app.get('/api/media/instagram/music', mediaLimiter, async (req: Request, res: Response) => {
+    const accessToken = process.env.META_ACCESS_TOKEN?.trim();
+    const igAccountId = process.env.IG_BUSINESS_ACCOUNT_ID?.trim();
+
+    if (!accessToken || !igAccountId) {
+      res.status(503).json({
+        code: 'INSTAGRAM_NOT_CONFIGURED',
+        error:
+          'Instagram Music API requires META_ACCESS_TOKEN and IG_BUSINESS_ACCOUNT_ID in server Secrets.',
+      });
+      return;
+    }
+
+    if (!/^\d{5,30}$/.test(igAccountId)) {
+      res.status(400).json({
+        code: 'INVALID_IG_ACCOUNT_ID',
+        error: 'IG_BUSINESS_ACCOUNT_ID must be a numeric Instagram Business/Creator Account ID.',
+      });
+      return;
+    }
+
+    const audioType =
+      req.query.audioType === 'original_sound' ? 'original_sound' : 'music';
+    const q = sanitizeQuery(req.query.q);
+    const cacheKey = `ig:audio:${audioType}:${q.toLowerCase()}`;
+    const cached = getCached<{ items: NormalizedInstagramAudioItem[]; fetchedAt: string }>(
+      cacheKey,
+    );
+    if (cached) {
+      res.json({ ...cached, cached: true });
+      return;
+    }
+
+    try {
+      const url = new URL('https://graph.facebook.com/v21.0/ig_audio');
+      url.searchParams.set('audio_type', audioType);
+      url.searchParams.set('user_id', igAccountId);
+      if (q.length > 0) {
+        url.searchParams.set('q', q);
+      }
+
+      const igRes = await fetch(url.toString(), {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!igRes.ok) {
+        const errPayload = (await igRes.json().catch(() => ({}))) as {
+          error?: { message?: string; code?: number };
+        };
+        const metaCode = errPayload.error?.code;
+        res.status(igRes.status === 401 || igRes.status === 403 ? 403 : 502).json({
+          code: metaCode ? `META_ERR_${metaCode}` : 'INSTAGRAM_API_ERROR',
+          error:
+            metaCode === 190
+              ? 'Meta access token expired or invalid. Refresh META_ACCESS_TOKEN in Secrets.'
+              : 'Instagram Graph API rejected the request. Confirm Business/Creator scopes and token permissions.',
+        });
+        return;
+      }
+
+      const payload = (await igRes.json()) as {
+        data?: Array<{
+          id?: string;
+          audio_cluster_id?: string;
+          title?: string;
+          display_artist?: string;
+          artist_name?: string;
+          duration_in_ms?: number;
+          cover_artwork_thumbnail_uri?: string;
+          cover_artwork_uri?: string;
+          is_explicit?: boolean;
+        }>;
+      };
+
+      const items: NormalizedInstagramAudioItem[] = (payload.data || []).map((row, idx) => ({
+        id: String(row.audio_cluster_id || row.id || `ig-${idx}`),
+        title: row.title || 'Instagram Audio Track',
+        artistName: row.display_artist || row.artist_name || 'Instagram Creator',
+        audioType,
+        durationSec: row.duration_in_ms ? Math.round(row.duration_in_ms / 1000) : 0,
+        coverArtwork: row.cover_artwork_thumbnail_uri || row.cover_artwork_uri || '',
+        isExplicit: Boolean(row.is_explicit),
+        trendingRank: q.length === 0 ? idx + 1 : undefined,
+      }));
+
+      const result = { items, fetchedAt: new Date().toISOString() };
+      setCached(cacheKey, result, 10 * 60_000);
+      res.json({ ...result, cached: false });
+    } catch {
+      res.status(502).json({
+        code: 'INSTAGRAM_NETWORK_ERROR',
+        error: 'Could not reach Meta Graph API. Please try again.',
+      });
+    }
+  });
+
+  // ==================== VITE DEV / PROD STATIC MOUNTING ====================
+
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('Build output not found. Run npm run build first.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Dhun server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+void createServer();

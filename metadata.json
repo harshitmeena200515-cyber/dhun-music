@@ -1,0 +1,6 @@
+{
+  "name": "Dhun",
+  "description": "Mobile-first Hi-Res music sanctuary featuring curated Indian indie, classical fusion, live 5-band Web Audio equalizer, bilingual Hindi/English synced lyrics, and local MP3 playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
