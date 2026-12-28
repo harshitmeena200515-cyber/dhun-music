@@ -4,6 +4,7 @@ import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { ALBUMS, ARTISTS, formatTime, getInitials } from '../data/catalog';
 import type { MediaApiStatus, YouTubeMusicItem, YouTubePageResponse } from '../types';
+import { getRecommendedTracks, resolveActiveLanguages } from '../utils/recommendations';
 
 const BROWSE_CATEGORIES = [
   {
@@ -69,6 +70,34 @@ export const HomeBentoScreen: React.FC = () => {
       : allTracks.filter((t) => !t.isLocalUpload);
     return (pool.length > 0 ? pool : allTracks).slice(0, 4);
   }, [selectedCategory, allTracks]);
+
+  const activeLanguages = useMemo(
+    () => resolveActiveLanguages(state.app.musicLanguages),
+    [state.app.musicLanguages],
+  );
+
+  const recommendedItems = useMemo(
+    () =>
+      getRecommendedTracks({
+        allTracks,
+        likedTrackIds: state.likedTrackIds,
+        recentlyPlayedIds: state.recentlyPlayedIds,
+        followedArtistIds: state.followedArtistIds,
+        musicLanguages: state.app.musicLanguages,
+        preferredMoods: state.profile.moods,
+        tastePersonalization: state.privacy.tastePersonalization,
+        limit: 6,
+      }),
+    [
+      allTracks,
+      state.likedTrackIds,
+      state.recentlyPlayedIds,
+      state.followedArtistIds,
+      state.app.musicLanguages,
+      state.profile.moods,
+      state.privacy.tastePersonalization,
+    ],
+  );
 
   const unreadCount = state.notifications.filter((n) => n.unread).length;
   const initials = getInitials(state.profile.name);
@@ -232,6 +261,76 @@ export const HomeBentoScreen: React.FC = () => {
                 );
               })}
             </div>
+          </div>
+        </section>
+
+        {/* Recommended For You (Language + Listening Taste) */}
+        <section>
+          <div className="flex items-center justify-between mb-2.5">
+            <div>
+              <h2 className="font-headline text-headline-md text-dark-on-surface">
+                For You
+              </h2>
+              <p className="text-body-sm text-dark-on-surface-variant">
+                Based on {activeLanguages.map((l) => l.shortLabel).join(', ')} &amp; listening taste
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('language-selection')}
+              className="text-label-sm px-2.5 py-1 rounded-full bg-dark-surface-container border border-dark-outline-variant/50 text-dark-primary hover:bg-dark-surface-container-high cursor-pointer shrink-0"
+            >
+              Languages
+            </button>
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 mb-3">
+            {activeLanguages.map((lang) => (
+              <button
+                key={lang.key}
+                type="button"
+                onClick={() =>
+                  navigate('live-media', {
+                    mediaSource: 'youtube',
+                    initialQuery: lang.youtubeQuery,
+                  })
+                }
+                className="h-8 px-3 rounded-full bg-dark-primary/15 border border-dark-primary/35 text-label-sm text-dark-primary flex items-center gap-1.5 shrink-0 hover:bg-dark-primary/25 transition cursor-pointer"
+              >
+                <Icon name="smart_display" className="text-[15px]" />
+                <span>{lang.shortLabel} Hits</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 pb-1">
+            {recommendedItems.map(({ track, reason }) => (
+              <button
+                key={track.id}
+                type="button"
+                onClick={() => {
+                  playTrack(
+                    track,
+                    recommendedItems.map((item) => item.track.id),
+                  );
+                  navigate('now-playing');
+                }}
+                className="w-38 shrink-0 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 overflow-hidden text-left hover:border-dark-primary/50 transition cursor-pointer"
+              >
+                <div className="relative aspect-square">
+                  <ArtworkImg src={track.artwork} alt={track.title} className="w-full h-full" />
+                  <span className="absolute bottom-2 left-2 font-mono text-[10px] px-2 py-0.5 rounded-full bg-dark-surface/85 text-dark-primary truncate max-w-[85%]">
+                    {reason}
+                  </span>
+                </div>
+                <div className="p-2.5">
+                  <p className="text-title-md text-dark-on-surface truncate">{track.title}</p>
+                  <p className="text-body-sm text-dark-on-surface-variant truncate">
+                    {track.artistName}
+                  </p>
+                </div>
+              </button>
+            ))}
           </div>
         </section>
 

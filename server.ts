@@ -121,6 +121,56 @@ const ALLOWED_REGIONS = new Set(['IN', 'US', 'GB', 'AE', 'CA', 'AU', 'PK', 'BD']
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const PAGE_TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+const LANGUAGE_MUSIC_SUGGESTIONS: Record<string, string[]> = {
+  hindi: [
+    'Arijit Singh hits',
+    'Shreya Ghoshal acoustic',
+    'Pritam Bollywood songs',
+    'Anuv Jain indie',
+    'Monsoon Indie Hindi',
+    'Bollywood Unplugged Sessions',
+  ],
+  punjabi: [
+    'Diljit Dosanjh latest',
+    'AP Dhillon',
+    'Karan Aujla',
+    'Punjabi Pop 2026',
+    'Shubh Punjabi hits',
+    'Sidhu Moose Wala classics',
+  ],
+  english: [
+    'The Weeknd',
+    'Coldplay live',
+    'Midnight Chill Acoustic',
+    'Billie Eilish acoustic',
+    'Dua Lipa pop hits',
+    'Lo-Fi Chill Beats',
+  ],
+  tamil: [
+    'Anirudh Ravichander hits',
+    'AR Rahman Tamil classics',
+    'Sid Sriram Tamil melodies',
+    'Harris Jayaraj unplugged',
+  ],
+  bengali: [
+    'Anupam Roy acoustic',
+    'Arijit Singh Bengali songs',
+    'Fossils Bengali rock',
+    'Rabindra Sangeet modern',
+  ],
+  marathi: [
+    'Ajay-Atul Marathi hits',
+    'Shreya Ghoshal Marathi songs',
+    'Avadhoot Gupte unplugged',
+  ],
+  urdu: [
+    'Atif Aslam unplugged',
+    'Coke Studio Pakistan',
+    'Rahat Fateh Ali Khan qawwali',
+    'Sufi Ghazal live',
+  ],
+};
+
 const CURATED_MUSIC_SUGGESTIONS = [
   'Arijit Singh hits',
   'AR Rahman classics',
@@ -385,12 +435,28 @@ export function createApiApp() {
   // 2. Zero-Quota Search Suggestions (0 API units — protects 100-unit search.list budget)
   app.get('/api/media/youtube/suggestions', (req: Request, res: Response) => {
     const q = sanitizeQuery(req.query.q).toLowerCase();
+    const rawLangs = sanitizeQuery(req.query.langs).toLowerCase();
+    const langKeys = rawLangs
+      .split(',')
+      .map((item) => item.trim())
+      .filter((key) => Boolean(LANGUAGE_MUSIC_SUGGESTIONS[key]));
+
+    const langPool =
+      langKeys.length > 0
+        ? Array.from(
+            new Set([
+              ...langKeys.flatMap((key) => LANGUAGE_MUSIC_SUGGESTIONS[key] || []),
+              ...CURATED_MUSIC_SUGGESTIONS,
+            ]),
+          )
+        : CURATED_MUSIC_SUGGESTIONS;
+
     if (!q) {
-      res.json({ suggestions: CURATED_MUSIC_SUGGESTIONS.slice(0, 8) });
+      res.json({ suggestions: langPool.slice(0, 8) });
       return;
     }
 
-    const matched = CURATED_MUSIC_SUGGESTIONS.filter((s) => s.toLowerCase().includes(q));
+    const matched = langPool.filter((s) => s.toLowerCase().includes(q));
     const derived = [
       `${q} official song`,
       `${q} acoustic live`,

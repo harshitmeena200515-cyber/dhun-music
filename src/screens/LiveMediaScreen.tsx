@@ -9,6 +9,7 @@ import type {
   YouTubeMusicItem,
   YouTubePageResponse,
 } from '../types';
+import { MUSIC_LANGUAGE_CATALOG, resolveActiveLanguages } from '../utils/recommendations';
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -43,8 +44,16 @@ function mergeUniqueVideos(
 }
 
 export const LiveMediaScreen: React.FC = () => {
-  const { route, navigate, showToast } = useDhun();
+  const { state, route, navigate, showToast } = useDhun();
   const ytPlayer = useYouTubePlayer();
+  const activeLanguages = useMemo(
+    () => resolveActiveLanguages(state.app.musicLanguages),
+    [state.app.musicLanguages],
+  );
+  const langQueryParam = useMemo(
+    () => activeLanguages.map((lang) => lang.key).join(','),
+    [activeLanguages],
+  );
 
   const [sourceTab, setSourceTab] = useState<'youtube' | 'instagram'>(
     route.params?.mediaSource === 'instagram' ? 'instagram' : 'youtube',
@@ -100,7 +109,7 @@ export const LiveMediaScreen: React.FC = () => {
     const timer = window.setTimeout(async () => {
       try {
         const res = await fetch(
-          `/api/media/youtube/suggestions?q=${encodeURIComponent(ytQuery.trim())}`,
+          `/api/media/youtube/suggestions?q=${encodeURIComponent(ytQuery.trim())}&langs=${encodeURIComponent(langQueryParam)}`,
           { signal: ctrl.signal },
         );
         if (!res.ok) return;
@@ -117,7 +126,7 @@ export const LiveMediaScreen: React.FC = () => {
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [sourceTab, ytQuery]);
+  }, [sourceTab, ytQuery, langQueryParam]);
 
   // 550ms debounced search trigger (min 3 chars for search; empty string returns to trending)
   useEffect(() => {
@@ -510,6 +519,53 @@ export const LiveMediaScreen: React.FC = () => {
                   ))}
                 </div>
               )}
+
+              {/* Language Quick Filter Strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-5 px-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    skipNextDebounceRef.current = true;
+                    setYtQuery('');
+                    setYtActiveQuery('');
+                  }}
+                  className={`h-8 px-3 rounded-full text-label-sm border shrink-0 transition cursor-pointer ${
+                    ytActiveQuery.trim().length === 0
+                      ? 'bg-dark-secondary text-dark-on-secondary border-dark-secondary font-semibold'
+                      : 'bg-dark-surface-container text-dark-on-surface-variant border-dark-outline-variant/40'
+                  }`}
+                >
+                  Trending Charts
+                </button>
+                {(activeLanguages.length >= 3 ? activeLanguages : MUSIC_LANGUAGE_CATALOG.slice(0, 4)).map(
+                  (lang) => {
+                    const selected =
+                      ytActiveQuery.trim().toLowerCase() === lang.youtubeQuery.toLowerCase();
+                    return (
+                      <button
+                        key={lang.key}
+                        type="button"
+                        onClick={() => handlePickSuggestion(lang.youtubeQuery)}
+                        className={`h-8 px-3 rounded-full text-label-sm border shrink-0 transition cursor-pointer ${
+                          selected
+                            ? 'bg-dark-primary text-dark-on-primary border-dark-primary font-semibold'
+                            : 'bg-dark-surface-container text-dark-on-surface-variant border-dark-outline-variant/40 hover:border-dark-primary/50'
+                        }`}
+                      >
+                        {lang.shortLabel}
+                      </button>
+                    );
+                  },
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('language-selection')}
+                  className="h-8 px-2.5 rounded-full text-label-sm bg-dark-surface-container border border-dashed border-dark-outline-variant/60 text-dark-primary shrink-0 flex items-center gap-1 cursor-pointer"
+                >
+                  <Icon name="tune" className="text-[14px]" />
+                  <span>Languages</span>
+                </button>
+              </div>
 
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
