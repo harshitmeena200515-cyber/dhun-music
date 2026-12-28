@@ -253,6 +253,47 @@ interface NormalizedYouTubeItem {
   watchUrl: string;
   regionCode: string;
   source: 'youtube';
+  isOfficialChannel: boolean;
+}
+
+const OFFICIAL_CHANNEL_RE =
+  /(t-series|sony\s*music|zee\s*music|\byrf\b|saregama|tips\s*official|speed\s*records|aditya\s*music|lahari\s*music|times\s*music|desi\s*melodies|white\s*hill|coke\s*studio|vevo|warner\s*music|universal\s*music|atlantic\s*records|republic\s*records|interscope|columbia\s*records|def\s*jam|eros\s*now|shemaroo|geet\s*mp3|jass\s*records|tseries|-\s*topic$|\bofficial\b|\brecords\b)/i;
+
+const UGC_SPAM_TITLE_RE =
+  /(whatsapp\s*status|full\s*screen\s*status|\bstatus\s*video\b|reaction\s*video|how\s*to\s*play|piano\s*tutorial|guitar\s*lesson|karaoke|instrumental\s*cover|\bcover\s*by\b|ai\s*cover|ringtone|8d\s*audio|slowed\s*[\+&]?\s*reverb|mashup\s*mix|fan\s*made)/i;
+
+function isOfficialMusicChannel(channelTitle: string): boolean {
+  return OFFICIAL_CHANNEL_RE.test(channelTitle);
+}
+
+function scoreOfficialMusicItem(item: NormalizedYouTubeItem, rawQuery: string): number {
+  let score = 0;
+  const qLower = rawQuery.toLowerCase();
+  const titleLower = item.title.toLowerCase();
+  const channelLower = item.channelTitle.toLowerCase();
+
+  if (item.isOfficialChannel) score += 65;
+  if (/-\s*topic$/i.test(item.channelTitle) || /vevo$/i.test(channelLower)) score += 20;
+  if (/(official\s*(music\s*)?video|official\s*audio|lyrical|full\s*video|song)/i.test(titleLower)) {
+    score += 22;
+  }
+
+  // Strong view-count authority signal so official label releases outrank user uploads
+  if (item.viewCount > 0) {
+    score += Math.min(35, Math.log10(item.viewCount + 1) * 4.5);
+  }
+
+  // Prefer full songs/music videos over Shorts
+  if (!item.isShort && item.durationSec >= 90) score += 20;
+  else if (item.isShort || (item.durationSec > 0 && item.durationSec <= 60)) score -= 45;
+
+  // Demote fan covers / status / tutorials / slowed spam unless user asked for them
+  const wantsAlt = /(lofi|slowed|cover|karaoke|status|remix|tutorial|shorts)/i.test(qLower);
+  if (!wantsAlt && UGC_SPAM_TITLE_RE.test(item.title)) {
+    score -= 55;
+  }
+
+  return score;
 }
 
 interface YouTubeApiVideoRecord {
@@ -306,10 +347,11 @@ function normalizeYouTubeRecord(
     item.snippet?.thumbnails?.default?.url ||
     '';
 
+  const channelTitle = item.snippet?.channelTitle || 'YouTube Artist';
   return {
     videoId: rawId,
     title: item.snippet?.title || 'Untitled Music Video',
-    channelTitle: item.snippet?.channelTitle || 'YouTube Artist',
+    channelTitle,
     channelId: item.snippet?.channelId || '',
     thumbnail: thumb,
     publishedAt: item.snippet?.publishedAt || '',
@@ -322,6 +364,7 @@ function normalizeYouTubeRecord(
     watchUrl: `https://www.youtube.com/watch?v=${rawId}`,
     regionCode,
     source: 'youtube',
+    isOfficialChannel: isOfficialMusicChannel(channelTitle),
   };
 }
 
@@ -538,9 +581,13 @@ export function createApiApp() {
         nextPageToken?: string;
         pageInfo?: { totalResults?: number };
       };
-      const items = (payload.items || [])
+      const rawItems = (payload.items || [])
         .map((it) => normalizeYouTubeRecord(it, regionCode))
         .filter((it): it is NormalizedYouTubeItem => Boolean(it));
+
+      const items = [...rawItems].sort(
+        (a, b) => scoreOfficialMusicItem(b, '') - scoreOfficialMusicItem(a, ''),
+      );
 
       const result = {
         items,
@@ -608,13 +655,16 @@ export function createApiApp() {
     }
 
     try {
+      // Fetch 25 candidates (same 100 units) without limiting to videoEmbeddable=true so official
+      // music labels (T-Series, Sony Music, Zee Music, VEVO, YRF) are never omitted in favor of UGC.
+      const fetchPoolSize = Math.max(maxResults, 24);
       const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
       searchUrl.searchParams.set('part', 'snippet');
       searchUrl.searchParams.set('type', 'video');
       searchUrl.searchParams.set('videoCategoryId', '10'); // Music
-      searchUrl.searchParams.set('videoEmbeddable', 'true'); // Prefer playable embedded videos
+      searchUrl.searchParams.set('videoLicense', 'any');
       searchUrl.searchParams.set('regionCode', regionCode);
-      searchUrl.searchParams.set('maxResults', String(maxResults));
+      searchUrl.searchParams.set('maxResults', String(fetchPoolSize));
       searchUrl.searchParams.set('q', q);
       if (pageToken) {
         searchUrl.searchParams.set('pageToken', pageToken);
@@ -668,15 +718,18 @@ export function createApiApp() {
             const norm = normalizeYouTubeRecord(rec, regionCode);
             if (norm) detailById.set(norm.videoId, norm);
           }
-          // Preserve YouTube relevance order from search.list
+          // Rank official music channels, official music videos, and high-view tracks first
           items = ids
             .map((id) => detailById.get(id))
-            .filter((it): it is NormalizedYouTubeItem => Boolean(it));
+            .filter((it): it is NormalizedYouTubeItem => Boolean(it))
+            .sort((a, b) => scoreOfficialMusicItem(b, q) - scoreOfficialMusicItem(a, q))
+            .slice(0, maxResults);
         } else {
           // Graceful fallback to snippet-only metadata if detail enrichment fails
           items = rawSearchItems
             .map((it) => normalizeYouTubeRecord(it, regionCode))
-            .filter((it): it is NormalizedYouTubeItem => Boolean(it));
+            .filter((it): it is NormalizedYouTubeItem => Boolean(it))
+            .slice(0, maxResults);
         }
       }
 

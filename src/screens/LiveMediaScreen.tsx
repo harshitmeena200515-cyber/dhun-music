@@ -13,6 +13,7 @@ import {
   buildPersonalizedQueries,
   getYouTubeListeningHistory,
   MUSIC_LANGUAGE_CATALOG,
+  OFFICIAL_MUSIC_CHANNELS,
   rankYouTubeItemsByTaste,
   resolveActiveLanguages,
   type YouTubeHistoryEntry,
@@ -100,7 +101,7 @@ export const LiveMediaScreen: React.FC = () => {
   const [ytActiveQuery, setYtActiveQuery] = useState<string>(
     route.params?.mediaSource !== 'instagram' ? route.params?.initialQuery || '' : '',
   );
-  const [ytFilter, setYtFilter] = useState<'all' | 'videos' | 'shorts'>('all');
+  const [ytFilter, setYtFilter] = useState<'all' | 'videos' | 'shorts'>('videos');
   const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
 
@@ -644,6 +645,28 @@ export const LiveMediaScreen: React.FC = () => {
                 </button>
               </div>
 
+              {/* Official Music Channels Quick Row */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-5 px-5">
+                {OFFICIAL_MUSIC_CHANNELS.map((ch) => {
+                  const selected = ytActiveQuery.trim().toLowerCase() === ch.query.toLowerCase();
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => handlePickSuggestion(ch.query)}
+                      className={`h-8 px-3 rounded-xl text-label-sm border shrink-0 flex items-center gap-1 transition cursor-pointer ${
+                        selected
+                          ? 'bg-dark-primary text-dark-on-primary border-dark-primary font-semibold'
+                          : 'bg-dark-surface-container text-dark-on-surface border-dark-outline-variant/40 hover:border-dark-primary/50'
+                      }`}
+                    >
+                      <Icon name="verified" className="text-[13px] text-dark-primary shrink-0" />
+                      <span>{ch.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   {REGIONS.map((r) => (
@@ -856,8 +879,11 @@ export const LiveMediaScreen: React.FC = () => {
                                   <p className="text-label-lg text-dark-on-surface line-clamp-1">
                                     {item.title}
                                   </p>
-                                  <p className="text-body-sm text-dark-on-surface-variant truncate mt-0.5">
-                                    {item.channelTitle}
+                                  <p className="text-body-sm text-dark-on-surface-variant flex items-center gap-1 truncate mt-0.5">
+                                    {item.isOfficialChannel && (
+                                      <Icon name="verified" className="text-[13px] text-dark-primary shrink-0" />
+                                    )}
+                                    <span className="truncate">{item.channelTitle}</span>
                                   </p>
                                 </div>
                               </button>
@@ -922,10 +948,18 @@ export const LiveMediaScreen: React.FC = () => {
                                   <p className="text-title-md text-dark-on-surface line-clamp-2 leading-snug">
                                     {item.title}
                                   </p>
-                                  <p className="text-body-sm text-dark-on-surface-variant truncate mt-0.5">
-                                    {item.channelTitle}
-                                    {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
-                                    {item.isShort ? ' · Short' : ''} · YouTube
+                                  <p className="text-body-sm text-dark-on-surface-variant flex items-center gap-1 truncate mt-0.5">
+                                    {item.isOfficialChannel && (
+                                      <Icon
+                                        name="verified"
+                                        className="text-[14px] text-dark-primary shrink-0"
+                                      />
+                                    )}
+                                    <span className="truncate">
+                                      {item.channelTitle}
+                                      {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
+                                      {item.isShort ? ' · Short' : ''} · YouTube
+                                    </span>
                                   </p>
                                 </button>
                               </div>

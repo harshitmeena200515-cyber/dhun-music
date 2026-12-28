@@ -59,6 +59,7 @@ export interface YouTubeMusicItem {
   watchUrl: string;
   regionCode: string;
   source: 'youtube';
+  isOfficialChannel?: boolean;
 }
 
 export interface YouTubePageResponse {

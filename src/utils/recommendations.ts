@@ -57,6 +57,24 @@ export function cleanArtistChannelName(rawChannel: string): string {
     .trim();
 }
 
+export interface OfficialChannelPreset {
+  id: string;
+  name: string;
+  subtitle: string;
+  query: string;
+}
+
+export const OFFICIAL_MUSIC_CHANNELS: OfficialChannelPreset[] = [
+  { id: 't-series', name: 'T-Series', subtitle: 'Hindi Official', query: 'T-Series official song' },
+  { id: 'sony-music-india', name: 'Sony Music India', subtitle: 'Bollywood & Pop', query: 'Sony Music India official song' },
+  { id: 'zee-music', name: 'Zee Music', subtitle: 'Official Videos', query: 'Zee Music Company official song' },
+  { id: 'speed-records', name: 'Speed Records', subtitle: 'Punjabi Hits', query: 'Speed Records Punjabi official song' },
+  { id: 'saregama', name: 'Saregama Music', subtitle: 'Evergreen & New', query: 'Saregama Music official song' },
+  { id: 'yrf', name: 'YRF Music', subtitle: 'Film Soundtracks', query: 'YRF official song' },
+  { id: 'coke-studio', name: 'Coke Studio', subtitle: 'Live Sessions', query: 'Coke Studio India live session' },
+  { id: 'tips-official', name: 'Tips Official', subtitle: 'Classic & Indie', query: 'Tips Official music video' },
+];
+
 export interface MusicLanguageMeta {
   key: 'hindi' | 'english' | 'punjabi' | 'tamil' | 'bengali' | 'marathi' | 'urdu';
   storedLabel: string;
