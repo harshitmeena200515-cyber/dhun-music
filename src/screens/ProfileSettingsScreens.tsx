@@ -170,6 +170,23 @@ export const UserProfileScreen: React.FC = () => {
             subtitle="FAQ, audio troubleshooting & tickets"
             onClick={() => navigate('help-support')}
           />
+          <a
+            href="https://github.com/harshitmeena200515-cyber/dhun-music/releases/download/v1.0/Dhun-Music-v1.0.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full p-4 flex items-center gap-3.5 text-left hover:bg-dark-surface-container-high transition"
+          >
+            <div className="w-10 h-10 rounded-xl bg-dark-primary/15 text-dark-primary flex items-center justify-center shrink-0">
+              <Icon name="android" className="text-[20px]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-title-md text-dark-on-surface">Download Android App (APK)</p>
+              <p className="text-body-sm text-dark-on-surface-variant truncate">
+                Dhun-Music-v1.0.apk · 11.4 MB
+              </p>
+            </div>
+            <Icon name="download" className="text-[20px] text-dark-primary" />
+          </a>
         </section>
       </main>
 
@@ -477,6 +494,23 @@ export const AppSettingsScreen: React.FC = () => {
             subtitle="2FA, biometric lock & active sessions"
             onClick={() => navigate('security-settings')}
           />
+          <a
+            href="https://github.com/harshitmeena200515-cyber/dhun-music/releases/download/v1.0/Dhun-Music-v1.0.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full p-4 flex items-center gap-3.5 text-left hover:bg-dark-surface-container-high transition"
+          >
+            <div className="w-10 h-10 rounded-xl bg-dark-primary/15 text-dark-primary flex items-center justify-center shrink-0">
+              <Icon name="android" className="text-[20px]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-title-md text-dark-on-surface">Install Android APK (v1.0)</p>
+              <p className="text-body-sm text-dark-on-surface-variant truncate">
+                Direct download · Dhun-Music-v1.0.apk
+              </p>
+            </div>
+            <Icon name="download" className="text-[20px] text-dark-primary" />
+          </a>
         </section>
 
         <section className="rounded-3xl bg-dark-surface-container border border-dark-outline-variant/40 divide-y divide-dark-outline-variant/30">

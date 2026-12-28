@@ -837,6 +837,25 @@ export const DownloadsScreen: React.FC = () => {
           </div>
         </section>
 
+        {/* Android App APK Download Card */}
+        <section className="p-4 rounded-3xl bg-dark-surface-container border border-dark-secondary/35 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-title-md text-dark-on-surface">Dhun Music Android App</p>
+            <p className="text-body-sm text-dark-on-surface-variant">
+              Dhun-Music-v1.0.apk · 11.4 MB
+            </p>
+          </div>
+          <a
+            href="https://github.com/harshitmeena200515-cyber/dhun-music/releases/download/v1.0/Dhun-Music-v1.0.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-10 px-4 rounded-full bg-dark-secondary text-dark-on-secondary text-label-sm font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Icon name="download" className="text-[18px]" />
+            <span>Get APK</span>
+          </a>
+        </section>
+
         {/* Local MP3 Upload Card */}
         <section className="p-4 rounded-3xl bg-gradient-to-br from-dark-primary/18 to-dark-surface-container border border-dark-primary/35 space-y-3">
           <div className="flex items-start justify-between gap-3">
