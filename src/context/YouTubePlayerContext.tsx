@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useDhun } from './DhunContext';
 import type { YouTubeMusicItem } from '../types';
+import { recordYouTubePlay } from '../utils/recommendations';
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const VOLUME_STORAGE_KEY = 'dhun_yt_volume_v1';
@@ -175,7 +176,7 @@ interface YouTubePlayerContextValue {
 const YouTubePlayerContext = createContext<YouTubePlayerContextValue | null>(null);
 
 export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { pausePlayback, showToast } = useDhun();
+  const { state, pausePlayback, showToast } = useDhun();
 
   const [activeSource, setActiveSource] = useState<'local' | 'youtube'>('local');
   const [queue, setQueue] = useState<YouTubeMusicItem[]>([]);
@@ -400,6 +401,10 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       // Pause Dhun local audio engine cleanly
       pausePlayback();
 
+      if (!state.privacy.privateSession) {
+        recordYouTubePlay(video);
+      }
+
       // Update queue & active index
       let nextQueue = queueList && queueList.length > 0 ? queueList : queueRef.current;
       let idx = nextQueue.findIndex((item) => item.videoId === video.videoId);
@@ -438,7 +443,7 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsBuffering(true);
       void ensurePlayerAndLoad(video.videoId);
     },
-    [pausePlayback, ensurePlayerAndLoad, showToast],
+    [state.privacy.privateSession, pausePlayback, ensurePlayerAndLoad, showToast],
   );
 
   const nextVideo = useCallback(() => {

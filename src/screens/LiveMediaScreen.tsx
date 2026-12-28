@@ -9,7 +9,14 @@ import type {
   YouTubeMusicItem,
   YouTubePageResponse,
 } from '../types';
-import { MUSIC_LANGUAGE_CATALOG, resolveActiveLanguages } from '../utils/recommendations';
+import {
+  buildPersonalizedQueries,
+  getYouTubeListeningHistory,
+  MUSIC_LANGUAGE_CATALOG,
+  rankYouTubeItemsByTaste,
+  resolveActiveLanguages,
+  type YouTubeHistoryEntry,
+} from '../utils/recommendations';
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -53,6 +60,34 @@ export const LiveMediaScreen: React.FC = () => {
   const langQueryParam = useMemo(
     () => activeLanguages.map((lang) => lang.key).join(','),
     [activeLanguages],
+  );
+  const [ytHistory, setYtHistory] = useState<YouTubeHistoryEntry[]>(getYouTubeListeningHistory);
+
+  useEffect(() => {
+    const refresh = () => setYtHistory(getYouTubeListeningHistory());
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    return () => window.removeEventListener('dhun:yt-history-updated', refresh);
+  }, []);
+
+  const personalizedChips = useMemo(
+    () =>
+      buildPersonalizedQueries({
+        ytHistory,
+        musicLanguages: state.app.musicLanguages,
+        likedTrackIds: state.likedTrackIds,
+        recentlyPlayedIds: state.recentlyPlayedIds,
+        allTracks: [],
+        preferredMoods: state.profile.moods,
+        tastePersonalization: state.privacy.tastePersonalization,
+      }),
+    [
+      ytHistory,
+      state.app.musicLanguages,
+      state.likedTrackIds,
+      state.recentlyPlayedIds,
+      state.profile.moods,
+      state.privacy.tastePersonalization,
+    ],
   );
 
   const [sourceTab, setSourceTab] = useState<'youtube' | 'instagram'>(
@@ -320,10 +355,31 @@ export const LiveMediaScreen: React.FC = () => {
   }, [status?.instagram.configured, sourceTab, igSubmittedQuery, igAudioType, loadInstagram]);
 
   const filteredYtItems = useMemo(() => {
-    if (ytFilter === 'videos') return ytItems.filter((item) => !item.isShort);
-    if (ytFilter === 'shorts') return ytItems.filter((item) => item.isShort);
-    return ytItems;
-  }, [ytItems, ytFilter]);
+    const byType =
+      ytFilter === 'videos'
+        ? ytItems.filter((item) => !item.isShort)
+        : ytFilter === 'shorts'
+          ? ytItems.filter((item) => item.isShort)
+          : ytItems;
+
+    // Re-rank Trending feed so songs matching user's languages and played artists appear first
+    if (ytActiveQuery.trim().length < 2) {
+      return rankYouTubeItemsByTaste(
+        byType,
+        ytHistory,
+        state.app.musicLanguages,
+        state.privacy.tastePersonalization,
+      );
+    }
+    return byType;
+  }, [
+    ytItems,
+    ytFilter,
+    ytActiveQuery,
+    ytHistory,
+    state.app.musicLanguages,
+    state.privacy.tastePersonalization,
+  ]);
 
   const spotlightItems = useMemo(() => {
     if (ytActiveQuery.trim().length >= 2) return [];
@@ -557,6 +613,27 @@ export const LiveMediaScreen: React.FC = () => {
                     );
                   },
                 )}
+                {personalizedChips
+                  .filter((chip) => chip.kind === 'history')
+                  .slice(0, 2)
+                  .map((chip) => {
+                    const selected =
+                      ytActiveQuery.trim().toLowerCase() === chip.query.toLowerCase();
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => handlePickSuggestion(chip.query)}
+                        className={`h-8 px-3 rounded-full text-label-sm border shrink-0 transition cursor-pointer ${
+                          selected
+                            ? 'bg-dark-primary text-dark-on-primary border-dark-primary font-semibold'
+                            : 'bg-dark-primary/10 text-dark-primary border-dark-primary/35 hover:bg-dark-primary/20'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
                 <button
                   type="button"
                   onClick={() => navigate('language-selection')}

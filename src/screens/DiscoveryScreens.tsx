@@ -4,7 +4,13 @@ import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { ALBUMS, ARTISTS, formatTime, getInitials } from '../data/catalog';
 import type { MediaApiStatus, YouTubeMusicItem, YouTubePageResponse } from '../types';
-import { getRecommendedTracks, resolveActiveLanguages } from '../utils/recommendations';
+import {
+  buildPersonalizedQueries,
+  getRecommendedTracks,
+  getYouTubeListeningHistory,
+  resolveActiveLanguages,
+  type YouTubeHistoryEntry,
+} from '../utils/recommendations';
 
 const BROWSE_CATEGORIES = [
   {
@@ -50,6 +56,14 @@ export const HomeBentoScreen: React.FC = () => {
   } = useDhun();
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const ytPlayer = useYouTubePlayer();
+  const [ytHistory, setYtHistory] = useState<YouTubeHistoryEntry[]>(getYouTubeListeningHistory);
+
+  useEffect(() => {
+    const refresh = () => setYtHistory(getYouTubeListeningHistory());
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    return () => window.removeEventListener('dhun:yt-history-updated', refresh);
+  }, []);
 
   const recentTracks = useMemo(() => {
     const resolved = state.recentlyPlayedIds
@@ -74,6 +88,28 @@ export const HomeBentoScreen: React.FC = () => {
   const activeLanguages = useMemo(
     () => resolveActiveLanguages(state.app.musicLanguages),
     [state.app.musicLanguages],
+  );
+
+  const personalizedChips = useMemo(
+    () =>
+      buildPersonalizedQueries({
+        ytHistory,
+        musicLanguages: state.app.musicLanguages,
+        likedTrackIds: state.likedTrackIds,
+        recentlyPlayedIds: state.recentlyPlayedIds,
+        allTracks,
+        preferredMoods: state.profile.moods,
+        tastePersonalization: state.privacy.tastePersonalization,
+      }),
+    [
+      ytHistory,
+      state.app.musicLanguages,
+      state.likedTrackIds,
+      state.recentlyPlayedIds,
+      allTracks,
+      state.profile.moods,
+      state.privacy.tastePersonalization,
+    ],
   );
 
   const recommendedItems = useMemo(
@@ -285,23 +321,100 @@ export const HomeBentoScreen: React.FC = () => {
           </div>
 
           <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 mb-3">
-            {activeLanguages.map((lang) => (
+            {personalizedChips.slice(0, 6).map((chip) => (
               <button
-                key={lang.key}
+                key={chip.id}
                 type="button"
                 onClick={() =>
                   navigate('live-media', {
                     mediaSource: 'youtube',
-                    initialQuery: lang.youtubeQuery,
+                    initialQuery: chip.query,
                   })
                 }
-                className="h-8 px-3 rounded-full bg-dark-primary/15 border border-dark-primary/35 text-label-sm text-dark-primary flex items-center gap-1.5 shrink-0 hover:bg-dark-primary/25 transition cursor-pointer"
+                className={`h-8 px-3 rounded-full border text-label-sm flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+                  chip.kind === 'history'
+                    ? 'bg-dark-secondary/15 border-dark-secondary/40 text-dark-secondary hover:bg-dark-secondary/25'
+                    : 'bg-dark-primary/15 border-dark-primary/35 text-dark-primary hover:bg-dark-primary/25'
+                }`}
               >
-                <Icon name="smart_display" className="text-[15px]" />
-                <span>{lang.shortLabel} Hits</span>
+                <Icon
+                  name={chip.kind === 'history' ? 'auto_awesome' : 'smart_display'}
+                  className="text-[15px]"
+                />
+                <span>{chip.label}</span>
               </button>
             ))}
           </div>
+
+          {ytHistory.length > 0 && (
+            <div className="mb-3">
+              <p className="text-label-sm text-dark-on-surface-variant mb-2">
+                Recently Played on YouTube
+              </p>
+              <div className="flex gap-2.5 overflow-x-auto no-scrollbar -mx-5 px-5">
+                {ytHistory.slice(0, 5).map((entry) => {
+                  const ytItem: YouTubeMusicItem = {
+                    videoId: entry.videoId,
+                    title: entry.title,
+                    channelTitle: entry.channelTitle,
+                    channelId: '',
+                    thumbnail: entry.thumbnail,
+                    publishedAt: '',
+                    durationSec: entry.durationSec,
+                    isShort: false,
+                    isLive: false,
+                    embeddable: true,
+                    viewCount: 0,
+                    viewsLabel: '',
+                    watchUrl: entry.watchUrl,
+                    regionCode: entry.regionCode,
+                    source: 'youtube',
+                  };
+                  return (
+                    <button
+                      key={entry.videoId}
+                      type="button"
+                      onClick={() =>
+                        ytPlayer.playVideo(
+                          ytItem,
+                          ytHistory.slice(0, 5).map((h) => ({
+                            videoId: h.videoId,
+                            title: h.title,
+                            channelTitle: h.channelTitle,
+                            channelId: '',
+                            thumbnail: h.thumbnail,
+                            publishedAt: '',
+                            durationSec: h.durationSec,
+                            isShort: false,
+                            isLive: false,
+                            embeddable: true,
+                            viewCount: 0,
+                            viewsLabel: '',
+                            watchUrl: h.watchUrl,
+                            regionCode: h.regionCode,
+                            source: 'youtube',
+                          })),
+                        )
+                      }
+                      className="w-44 shrink-0 flex items-center gap-2.5 p-2 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 text-left hover:border-dark-primary/50 transition cursor-pointer"
+                    >
+                      <ArtworkImg
+                        src={entry.thumbnail}
+                        alt={entry.title}
+                        className="w-11 h-11 rounded-xl shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-label-md text-dark-on-surface truncate">{entry.title}</p>
+                        <p className="text-body-sm text-dark-on-surface-variant truncate">
+                          {entry.channelTitle}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 pb-1">
             {recommendedItems.map(({ track, reason }) => (
@@ -521,8 +634,38 @@ const searchScreenYtCache = new Map<
 >();
 
 export const SearchScreen: React.FC = () => {
-  const { allTracks, playTrack, navigate, openMoreOptions, showToast } = useDhun();
+  const { state, allTracks, playTrack, navigate, openMoreOptions, showToast } = useDhun();
   const ytPlayer = useYouTubePlayer();
+  const [ytHistory, setYtHistory] = useState<YouTubeHistoryEntry[]>(getYouTubeListeningHistory);
+  useEffect(() => {
+    const refresh = () => setYtHistory(getYouTubeListeningHistory());
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    return () => window.removeEventListener('dhun:yt-history-updated', refresh);
+  }, []);
+  const langQueryParam = useMemo(
+    () => resolveActiveLanguages(state.app.musicLanguages).map((l) => l.key).join(','),
+    [state.app.musicLanguages],
+  );
+  const dynamicTags = useMemo(() => {
+    const custom = buildPersonalizedQueries({
+      ytHistory,
+      musicLanguages: state.app.musicLanguages,
+      likedTrackIds: state.likedTrackIds,
+      recentlyPlayedIds: state.recentlyPlayedIds,
+      allTracks,
+      preferredMoods: state.profile.moods,
+      tastePersonalization: state.privacy.tastePersonalization,
+    }).map((c) => c.query);
+    return Array.from(new Set([...custom, ...TRENDING_TAGS])).slice(0, 8);
+  }, [
+    ytHistory,
+    state.app.musicLanguages,
+    state.likedTrackIds,
+    state.recentlyPlayedIds,
+    allTracks,
+    state.profile.moods,
+    state.privacy.tastePersonalization,
+  ]);
   const [query, setQuery] = useState('');
   const [ytStatus, setYtStatus] = useState<MediaApiStatus['youtube'] | null>(null);
   const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
@@ -563,7 +706,7 @@ export const SearchScreen: React.FC = () => {
     const timer = window.setTimeout(async () => {
       try {
         const res = await fetch(
-          `/api/media/youtube/suggestions?q=${encodeURIComponent(trimmed)}`,
+          `/api/media/youtube/suggestions?q=${encodeURIComponent(trimmed)}&langs=${encodeURIComponent(langQueryParam)}`,
           { signal: ctrl.signal },
         );
         if (!res.ok) return;
@@ -581,7 +724,7 @@ export const SearchScreen: React.FC = () => {
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [trimmed, trimmedLower]);
+  }, [trimmed, trimmedLower, langQueryParam]);
 
   const fetchYouTubeSearch = useCallback(
     async (searchText: string, pageToken: string | null = null) => {
@@ -796,7 +939,7 @@ export const SearchScreen: React.FC = () => {
             Trending Searches
           </p>
           <div className="flex flex-wrap gap-2">
-            {TRENDING_TAGS.map((tag) => {
+            {dynamicTags.map((tag) => {
               const active = trimmedLower === tag.toLowerCase();
               return (
                 <button
