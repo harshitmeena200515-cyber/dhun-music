@@ -11,7 +11,15 @@ import { getInitials } from '../data/catalog';
 import type { AccentHighlight, AppLanguage, StreamingQuality, SurfaceStyle } from '../types';
 
 export const UserProfileScreen: React.FC = () => {
-  const { state, allPlaylists, navigate } = useDhun();
+  const {
+    state,
+    allPlaylists,
+    navigate,
+    authUser,
+    cloudSyncStatus,
+    resendVerificationEmail,
+    refreshVerificationStatus,
+  } = useDhun();
   const initials = getInitials(state.profile.name);
   const hoursMonth = Math.max(1, Math.round(state.listeningMinutesMonth / 60));
   const unreadCount = state.notifications.filter((n) => n.unread).length;
@@ -47,8 +55,57 @@ export const UserProfileScreen: React.FC = () => {
             <p className="text-body-sm text-dark-on-surface-variant mt-1 line-clamp-2">
               {state.profile.bio}
             </p>
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-dark-primary/15 text-dark-primary">
+                {authUser
+                  ? cloudSyncStatus === 'synced'
+                    ? 'Cloud Synced (Firestore)'
+                    : cloudSyncStatus === 'syncing'
+                      ? 'Syncing Cloud...'
+                      : 'Cloud Offline'
+                  : 'Local Session'}
+              </span>
+              {authUser && !authUser.isAnonymous && (
+                <span
+                  className={`font-mono text-[10px] px-2 py-0.5 rounded-full ${
+                    authUser.emailVerified
+                      ? 'bg-dark-secondary/20 text-dark-secondary'
+                      : 'bg-dark-error/20 text-dark-error'
+                  }`}
+                >
+                  {authUser.emailVerified ? 'Verified Email' : 'Email Unverified'}
+                </span>
+              )}
+            </div>
           </div>
         </section>
+
+        {authUser && !authUser.isAnonymous && !authUser.emailVerified && (
+          <section className="p-4 rounded-2xl bg-dark-surface-container border border-dark-error/40 space-y-2.5">
+            <p className="text-label-lg text-dark-on-surface">
+              Verify your email ({authUser.email})
+            </p>
+            <p className="text-body-sm text-dark-on-surface-variant">
+              Open the Firebase verification link in your email inbox so fake/unverified accounts are blocked.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void resendVerificationEmail()}
+                className="h-9 px-3.5 rounded-xl bg-dark-primary text-dark-on-primary text-label-sm font-semibold cursor-pointer"
+              >
+                Resend Link
+              </button>
+              <button
+                type="button"
+                onClick={() => void refreshVerificationStatus()}
+                className="h-9 px-3.5 rounded-xl bg-dark-surface-container-high border border-dark-outline-variant/50 text-label-sm text-dark-on-surface cursor-pointer"
+              >
+                I&apos;ve Verified
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* Stats Trio */}
         <section className="grid grid-cols-3 gap-2.5">

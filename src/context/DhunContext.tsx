@@ -27,6 +27,30 @@ import type {
   SurfaceStyle,
   Track,
 } from '../types';
+import {
+  firebaseAuth,
+  formatFirebaseAuthError,
+  loadUserFromFirestore,
+  saveSupportTicketToFirestore,
+  saveUserToFirestore,
+  sendCurrentUserVerification,
+  sendFirebasePasswordReset,
+  signInGuestFirebase,
+  signInWithFirebase,
+  signOutFirebase,
+  signUpWithFirebase,
+  subscribeToAuth,
+} from '../lib/firebase';
+
+export interface AuthUserInfo {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  emailVerified: boolean;
+  isAnonymous: boolean;
+}
+
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline';
 
 const STORAGE_KEY = 'dhun_app_state_v1';
 
@@ -115,6 +139,21 @@ interface DhunContextValue {
   deleteUploadedTrack: (trackId: string) => Promise<void>;
 
   // Profile, Auth & Settings Mutators
+  authUser: AuthUserInfo | null;
+  authReady: boolean;
+  cloudSyncStatus: CloudSyncStatus;
+  signInWithEmailAccount: (
+    email: string,
+    password: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  signUpWithEmailAccount: (
+    email: string,
+    password: string,
+    name: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshVerificationStatus: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }>;
   signInDemo: (email: string, name?: string) => void;
   enterAsGuest: () => void;
   signOutAllDevices: () => void;
@@ -184,6 +223,17 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sleep Timer state
   const [sleepMode, setSleepMode] = useState<SleepTimerMode>('off');
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+
+  // Firebase Auth & Firestore Cloud Sync state
+  const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('idle');
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const stateRef = useRef<PersistedState>(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -827,7 +877,204 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [showToast],
   );
 
+  // Subscribe to Firebase Auth state and hydrate/initialize Firestore user document
+  useEffect(() => {
+    const unsubscribe = subscribeToAuth(async (user) => {
+      if (!user) {
+        cloudHydratedUidRef.current = null;
+        setAuthUser(null);
+        setAuthReady(true);
+        setCloudSyncStatus('idle');
+        return;
+      }
+
+      const info: AuthUserInfo = {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        emailVerified: user.emailVerified,
+        isAnonymous: user.isAnonymous,
+      };
+      setAuthUser(info);
+      setAuthReady(true);
+
+      try {
+        setCloudSyncStatus('syncing');
+        const cloud = await loadUserFromFirestore(user.uid);
+        if (cloud) {
+          setState((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              ...(cloud.profile || {}),
+              email: user.email || cloud.profile?.email || prev.profile.email,
+              name: user.displayName || cloud.profile?.name || prev.profile.name,
+              isGuest: user.isAnonymous,
+            },
+            likedTrackIds: cloud.likedTrackIds ?? prev.likedTrackIds,
+            savedAlbumIds: cloud.savedAlbumIds ?? prev.savedAlbumIds,
+            savedPlaylistIds: cloud.savedPlaylistIds ?? prev.savedPlaylistIds,
+            followedArtistIds: cloud.followedArtistIds ?? prev.followedArtistIds,
+            recentlyPlayedIds: cloud.recentlyPlayedIds ?? prev.recentlyPlayedIds,
+            customPlaylists: cloud.customPlaylists ?? prev.customPlaylists,
+            playlistTrackOverrides: cloud.playlistTrackOverrides ?? prev.playlistTrackOverrides,
+            audio: { ...prev.audio, ...(cloud.audio || {}) },
+            theme: { ...prev.theme, ...(cloud.theme || {}) },
+            app: { ...prev.app, ...(cloud.app || {}) },
+            privacy: { ...prev.privacy, ...(cloud.privacy || {}) },
+            listeningMinutesMonth: cloud.listeningMinutesMonth ?? prev.listeningMinutesMonth,
+          }));
+        } else {
+          const initialSnapshot: PersistedState = {
+            ...stateRef.current,
+            profile: {
+              ...stateRef.current.profile,
+              email: user.email || stateRef.current.profile.email,
+              name: user.displayName || stateRef.current.profile.name,
+              isGuest: user.isAnonymous,
+            },
+          };
+          await saveUserToFirestore(user.uid, initialSnapshot);
+        }
+        cloudHydratedUidRef.current = user.uid;
+        setCloudSyncStatus('synced');
+      } catch {
+        cloudHydratedUidRef.current = user.uid;
+        setCloudSyncStatus('offline');
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      if (cloudSaveTimerRef.current) window.clearTimeout(cloudSaveTimerRef.current);
+    };
+  }, []);
+
+  // Debounced cloud sync whenever persisted user state changes while authenticated
+  useEffect(() => {
+    if (!authUser || cloudHydratedUidRef.current !== authUser.uid) return;
+    if (cloudSaveTimerRef.current) window.clearTimeout(cloudSaveTimerRef.current);
+    setCloudSyncStatus('syncing');
+    cloudSaveTimerRef.current = window.setTimeout(() => {
+      void saveUserToFirestore(authUser.uid, state)
+        .then(() => setCloudSyncStatus('synced'))
+        .catch(() => setCloudSyncStatus('offline'));
+    }, 1200);
+  }, [authUser, state]);
+
   // Auth & Profile
+  const signInWithEmailAccount = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const user = await signInWithFirebase(email, password);
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            email: user.email || email.trim(),
+            name: user.displayName || prev.profile.name,
+            isGuest: false,
+          },
+        }));
+        replaceRoute('home');
+        showToast(
+          user.emailVerified
+            ? 'Welcome back to Dhun'
+            : 'Signed in · Please verify your email inbox',
+        );
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFirebaseAuthError(err);
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [replaceRoute, showToast],
+  );
+
+  const signUpWithEmailAccount = useCallback(
+    async (
+      email: string,
+      password: string,
+      name: string,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const { user, verificationSent } = await signUpWithFirebase(email, password, name);
+        const cleanName = name.trim() || 'Dhun Listener';
+        const handleSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 14) || 'dhun';
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            email: user.email || email.trim(),
+            name: cleanName,
+            handle: `@${handleSlug}.dhun`,
+            isGuest: false,
+          },
+        }));
+        replaceRoute('home');
+        showToast(
+          verificationSent
+            ? 'Account created! Verification link sent to your email'
+            : 'Account created and synced to cloud',
+        );
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFirebaseAuthError(err);
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [replaceRoute, showToast],
+  );
+
+  const resendVerificationEmail = useCallback(async () => {
+    try {
+      await sendCurrentUserVerification();
+      showToast('Verification link re-sent to your email');
+    } catch (err) {
+      showToast(formatFirebaseAuthError(err));
+    }
+  }, [showToast]);
+
+  const refreshVerificationStatus = useCallback(async () => {
+    if (!firebaseAuth?.currentUser) return;
+    try {
+      await firebaseAuth.currentUser.reload();
+      const updated = firebaseAuth.currentUser;
+      setAuthUser({
+        uid: updated.uid,
+        email: updated.email,
+        displayName: updated.displayName,
+        emailVerified: updated.emailVerified,
+        isAnonymous: updated.isAnonymous,
+      });
+      showToast(updated.emailVerified ? 'Email verified!' : 'Not verified yet — check spam folder');
+    } catch {
+      showToast('Could not refresh verification status right now');
+    }
+  }, [showToast]);
+
+  const requestPasswordReset = useCallback(
+    async (email: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!email.trim()) {
+        const msg = 'Enter your email address first to reset password.';
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+      try {
+        await sendFirebasePasswordReset(email);
+        showToast('Password reset email sent to your inbox');
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFirebaseAuthError(err);
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [showToast],
+  );
+
   const signInDemo = useCallback(
     (email: string, name?: string) => {
       setState((prev) => ({
@@ -853,12 +1100,17 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isGuest: true,
       },
     }));
+    void signInGuestFirebase().catch(() => {
+      // Fallback gracefully to local guest session
+    });
     replaceRoute('home');
   }, [replaceRoute]);
 
   const signOutAllDevices = useCallback(() => {
     audioEngine.pause();
     setIsPlaying(false);
+    cloudHydratedUidRef.current = null;
+    void signOutFirebase().catch(() => {});
     replaceRoute('welcome');
     showToast('Signed out of all devices');
   }, [replaceRoute, showToast]);
@@ -1011,24 +1263,25 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const submitSupportTicket = useCallback(
     (topic: string, subject: string, message: string, includeDiagnostics: boolean): string => {
       const ticketId = `DHN-${4821 + state.tickets.length}`;
+      const newTicket = {
+        id: ticketId,
+        topic,
+        subject,
+        message,
+        includeDiagnostics,
+        createdAt: new Date().toISOString(),
+      };
       setState((prev) => ({
         ...prev,
-        tickets: [
-          {
-            id: ticketId,
-            topic,
-            subject,
-            message,
-            includeDiagnostics,
-            createdAt: new Date().toISOString(),
-          },
-          ...prev.tickets,
-        ],
+        tickets: [newTicket, ...prev.tickets],
       }));
+      if (authUser?.uid) {
+        void saveSupportTicketToFirestore(authUser.uid, newTicket).catch(() => {});
+      }
       showToast(`Ticket #${ticketId} created`);
       return ticketId;
     },
-    [state.tickets.length, showToast],
+    [authUser?.uid, state.tickets.length, showToast],
   );
 
   const value: DhunContextValue = {
@@ -1076,6 +1329,14 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     createUserPlaylist,
     uploadLocalMp3Files,
     deleteUploadedTrack,
+    authUser,
+    authReady,
+    cloudSyncStatus,
+    signInWithEmailAccount,
+    signUpWithEmailAccount,
+    resendVerificationEmail,
+    refreshVerificationStatus,
+    requestPasswordReset,
     signInDemo,
     enterAsGuest,
     signOutAllDevices,

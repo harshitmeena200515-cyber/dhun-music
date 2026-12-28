@@ -134,14 +134,29 @@ export const WelcomeScreen: React.FC = () => {
 };
 
 export const LoginScreen: React.FC = () => {
-  const { navigate, goBack, signInDemo, enterAsGuest, showToast } = useDhun();
-  const [email, setEmail] = useState('aarav@dhun.fm');
-  const [password, setPassword] = useState('••••••••••');
+  const {
+    navigate,
+    goBack,
+    signInWithEmailAccount,
+    requestPasswordReset,
+    signInDemo,
+    enterAsGuest,
+  } = useDhun();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    signInDemo(email);
+    setAuthError(null);
+    setSubmitting(true);
+    const result = await signInWithEmailAccount(email, password);
+    setSubmitting(false);
+    if (!result.ok && result.error) {
+      setAuthError(result.error);
+    }
   };
 
   return (
@@ -183,6 +198,7 @@ export const LoginScreen: React.FC = () => {
               id="login-email"
               type="email"
               required
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full h-12 px-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface focus:border-dark-primary focus:outline-none"
@@ -200,7 +216,7 @@ export const LoginScreen: React.FC = () => {
             </label>
             <button
               type="button"
-              onClick={() => showToast('Password reset instructions sent to your inbox')}
+              onClick={() => void requestPasswordReset(email)}
               className="text-label-sm text-dark-primary hover:underline cursor-pointer"
             >
               Forgot Password?
@@ -211,6 +227,7 @@ export const LoginScreen: React.FC = () => {
               id="login-password"
               type={showPass ? 'text' : 'password'}
               required
+              placeholder="Enter your password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full h-12 pl-4 pr-12 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface focus:border-dark-primary focus:outline-none"
@@ -226,11 +243,18 @@ export const LoginScreen: React.FC = () => {
           </div>
         </div>
 
+        {authError && (
+          <div className="p-3 rounded-2xl bg-dark-error/15 border border-dark-error/40 text-body-sm text-dark-error">
+            {authError}
+          </div>
+        )}
+
         <button
           type="submit"
-          className="mt-2 w-full h-13 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
+          disabled={submitting}
+          className="mt-2 w-full h-13 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-60 transition cursor-pointer"
         >
-          Sign In
+          {submitting ? 'Signing In...' : 'Sign In'}
         </button>
       </form>
 
@@ -247,7 +271,7 @@ export const LoginScreen: React.FC = () => {
           className="h-12 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/50 text-label-lg text-dark-on-surface flex items-center justify-center gap-2 hover:bg-dark-surface-container-high transition cursor-pointer"
         >
           <Icon name="passkey" className="text-[19px] text-dark-primary" />
-          <span>Passkey</span>
+          <span>Demo Preview</span>
         </button>
         <button
           type="button"
@@ -274,14 +298,26 @@ export const LoginScreen: React.FC = () => {
 };
 
 export const SignupScreen: React.FC = () => {
-  const { navigate, goBack, signInDemo } = useDhun();
-  const [name, setName] = useState('Aarav Kapoor');
-  const [email, setEmail] = useState('aarav@dhun.fm');
+  const { navigate, goBack, signUpWithEmailAccount } = useDhun();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    signInDemo(email, name);
+    setAuthError(null);
+    if (password.length < 6) {
+      setAuthError('Password must be at least 6 characters long.');
+      return;
+    }
+    setSubmitting(true);
+    const res = await signUpWithEmailAccount(email, password, name);
+    setSubmitting(false);
+    if (!res.ok && res.error) {
+      setAuthError(res.error);
+    }
   };
 
   return (
@@ -306,7 +342,7 @@ export const SignupScreen: React.FC = () => {
           Create your sanctuary
         </h1>
         <p className="mt-2 text-body-md text-dark-on-surface-variant">
-          Personalize your raga, indie, and lossless playlists — saved right on your device.
+          Create your cloud-synced account with email verification — saved across Web and APK.
         </p>
       </div>
 
@@ -315,10 +351,11 @@ export const SignupScreen: React.FC = () => {
           <label htmlFor="signup-name" className="text-label-lg text-dark-on-surface-variant block">
             Full Name
           </label>
-          <input
+            <input
             id="signup-name"
             type="text"
             required
+            placeholder="Your full name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full h-12 px-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface focus:border-dark-primary focus:outline-none"
@@ -333,6 +370,7 @@ export const SignupScreen: React.FC = () => {
             id="signup-email"
             type="email"
             required
+            placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full h-12 px-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface focus:border-dark-primary focus:outline-none"
@@ -349,18 +387,27 @@ export const SignupScreen: React.FC = () => {
           <input
             id="signup-password"
             type="password"
-            placeholder="At least 8 characters"
+            required
+            minLength={6}
+            placeholder="At least 6 characters"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="w-full h-12 px-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface placeholder:text-dark-outline focus:border-dark-primary focus:outline-none"
           />
         </div>
 
+        {authError && (
+          <div className="p-3 rounded-2xl bg-dark-error/15 border border-dark-error/40 text-body-sm text-dark-error">
+            {authError}
+          </div>
+        )}
+
         <button
           type="submit"
-          className="mt-2 w-full h-13 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
+          disabled={submitting}
+          className="mt-2 w-full h-13 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-60 transition cursor-pointer"
         >
-          Start Listening
+          {submitting ? 'Creating Account...' : 'Start Listening'}
         </button>
       </form>
 

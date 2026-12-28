@@ -1,0 +1,369 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Dhun Music
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore structures:
+//
+// 1. Collection: users/{userId}
+//    Document ID: Firebase Auth UID ({userId})
+//    Access: Owner-only read, create, update, delete (contains PII such as email
+//            and private preferences/settings).
+//    Fields (max 25 top-level keys; strict allowlist):
+//      - userId: string (required, immutable, must equal request.auth.uid & {userId})
+//      - profile: map (optional, strict keys: name, handle, email, bio, moods,
+//                      isGuest, memberSince, planLabel)
+//          - profile.name: string (optional, <= 100 chars)
+//          - profile.handle: string (optional, <= 60 chars)
+//          - profile.email: string (optional, <= 254 chars)
+//          - profile.bio: string (optional, <= 500 chars)
+//          - profile.moods: list (optional, <= 20 items)
+//          - profile.isGuest: bool (optional)
+//          - profile.memberSince: string (optional, <= 32 chars)
+//          - profile.planLabel: string (optional, <= 64 chars)
+//            NOTE: If planLabel is later tied to paid entitlements, enforce
+//            immutability here and manage via Cloud Functions / Custom Claims.
+//      - likedTrackIds: list (optional, <= 500 items)
+//      - savedAlbumIds: list (optional, <= 500 items)
+//      - savedPlaylistIds: list (optional, <= 500 items)
+//      - followedArtistIds: list (optional, <= 500 items)
+//      - downloadedTrackIds: list (optional, <= 500 items)
+//      - offlineMode: bool (optional)
+//      - recentlyPlayedIds: list (optional, <= 50 items)
+//      - searchHistoryCount: number (optional, 0..100000)
+//      - customPlaylists: list (optional, <= 500 items)
+//      - playlistTrackOverrides: map (optional, <= 500 keys)
+//      - audio: map (optional, strict audio settings keys & bounded values)
+//      - theme: map (optional, strict keys: surface, accent, liteUi)
+//      - app: map (optional, strict keys: wifiOnlyDownloads, cacheMb, appLanguage, musicLanguages)
+//      - privacy: map (optional, strict keys: privateSession, publicPlaylists, tastePersonalization)
+//      - security: map (optional, strict keys: twoFactor, biometricLock)
+//      - notificationPrefs: map (optional, strict keys: newReleases, curatedDrops,
+//                                collaborations, offlineSync, quietHours)
+//      - notifications: list (optional, <= 100 items)
+//      - tickets: list (optional, <= 100 items; legacy embedded array)
+//      - listeningMinutesMonth: number (optional, 0..50000)
+//      - createdAt: timestamp (optional, immutable once set)
+//      - updatedAt: timestamp (optional)
+//
+// 2. Subcollection: users/{userId}/tickets/{ticketId}
+//    Document ID: Ticket ID ({ticketId})
+//    Access: Owner-only read and create; immutable (update & delete disallowed).
+//    Fields (strict allowlist):
+//      - id: string (optional, <= 64 chars)
+//      - userId: string (optional, if present must equal request.auth.uid & {userId})
+//      - topic: string (required, 1..100 chars)
+//      - subject: string (required, 1..200 chars)
+//      - message: string (required, 1..2000 chars)
+//      - includeDiagnostics: bool (optional)
+//      - createdAt: timestamp or ISO string <= 64 chars (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------
+    // Helper Functions
+    // ---------------------------------------------------------------
+
+    // Check if the caller is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated caller owns the path {userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify userId field matches the authenticated user on create/update
+    function uidUnchanged() {
+      return !('userId' in request.resource.data) ||
+        request.resource.data.userId == request.auth.uid;
+    }
+
+    // Ensure userId field cannot be reassigned on update
+    function uidNotModified() {
+      return !('userId' in resource.data) ||
+        request.resource.data.userId == resource.data.userId;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed top-level fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields have not changed since creation (when already present)
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a string field's type and length bounds
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate an optional string field inside a map
+    function isValidOptionalString(mapData, field, minLen, maxLen) {
+      return !(field in mapData) || isBoundedString(mapData[field], minLen, maxLen);
+    }
+
+    // Validate an optional boolean field inside a map
+    function isValidOptionalBool(mapData, field) {
+      return !(field in mapData) || mapData[field] is bool;
+    }
+
+    // Validate an optional number within [minVal, maxVal]
+    function isValidOptionalNumber(mapData, field, minVal, maxVal) {
+      return !(field in mapData) ||
+        (mapData[field] is number && mapData[field] >= minVal && mapData[field] <= maxVal);
+    }
+
+    // Validate an optional list with a maximum element count
+    function isValidOptionalList(mapData, field, maxSize) {
+      return !(field in mapData) ||
+        (mapData[field] is list && mapData[field].size() <= maxSize);
+    }
+
+    // ---------------------------------------------------------------
+    // Domain Validators
+    // ---------------------------------------------------------------
+
+    function isValidProfile(profile) {
+      return profile is map &&
+        profile.keys().hasOnly([
+          'name',
+          'handle',
+          'email',
+          'bio',
+          'moods',
+          'isGuest',
+          'memberSince',
+          'planLabel'
+        ]) &&
+        isValidOptionalString(profile, 'name', 0, 100) &&
+        isValidOptionalString(profile, 'handle', 0, 60) &&
+        isValidOptionalString(profile, 'email', 0, 254) &&
+        isValidOptionalString(profile, 'bio', 0, 500) &&
+        isValidOptionalList(profile, 'moods', 20) &&
+        isValidOptionalBool(profile, 'isGuest') &&
+        isValidOptionalString(profile, 'memberSince', 0, 32) &&
+        isValidOptionalString(profile, 'planLabel', 0, 64);
+    }
+
+    function isValidAudioSettings(audio) {
+      return audio is map &&
+        audio.keys().hasOnly([
+          'quality',
+          'gapless',
+          'normalizeVolume',
+          'monoAudio',
+          'eqEnabled',
+          'eqPresetId',
+          'eqBands',
+          'volume',
+          'volumeBoostPct',
+          'bassBoostPct',
+          'loudnessEnhancerPct',
+          'softClipGuard',
+          'spatialMode',
+          'spatialSpeed'
+        ]) &&
+        (!('quality' in audio) || audio.quality in ['data-saver', 'high', 'lossless']) &&
+        isValidOptionalBool(audio, 'gapless') &&
+        isValidOptionalBool(audio, 'normalizeVolume') &&
+        isValidOptionalBool(audio, 'monoAudio') &&
+        isValidOptionalBool(audio, 'eqEnabled') &&
+        isValidOptionalString(audio, 'eqPresetId', 0, 64) &&
+        (!('eqBands' in audio) || (audio.eqBands is list && audio.eqBands.size() == 5)) &&
+        isValidOptionalNumber(audio, 'volume', 0, 1) &&
+        isValidOptionalNumber(audio, 'volumeBoostPct', 0, 250) &&
+        isValidOptionalNumber(audio, 'bassBoostPct', 0, 100) &&
+        isValidOptionalNumber(audio, 'loudnessEnhancerPct', 0, 100) &&
+        isValidOptionalBool(audio, 'softClipGuard') &&
+        (!('spatialMode' in audio) || audio.spatialMode in ['off', '8d', '16d']) &&
+        (!('spatialSpeed' in audio) || audio.spatialSpeed in ['slow', 'normal', 'fast']);
+    }
+
+    function isValidThemeSettings(theme) {
+      return theme is map &&
+        theme.keys().hasOnly(['surface', 'accent', 'liteUi']) &&
+        (!('surface' in theme) || theme.surface in ['obsidian', 'amoled']) &&
+        (!('accent' in theme) || theme.accent in ['violet', 'rose']) &&
+        isValidOptionalBool(theme, 'liteUi');
+    }
+
+    function isValidAppSettings(appCfg) {
+      return appCfg is map &&
+        appCfg.keys().hasOnly(['wifiOnlyDownloads', 'cacheMb', 'appLanguage', 'musicLanguages']) &&
+        isValidOptionalBool(appCfg, 'wifiOnlyDownloads') &&
+        isValidOptionalNumber(appCfg, 'cacheMb', 0, 100000) &&
+        (!('appLanguage' in appCfg) || appCfg.appLanguage in ['en', 'hi', 'hinglish']) &&
+        isValidOptionalList(appCfg, 'musicLanguages', 30);
+    }
+
+    function isValidPrivacySettings(privacy) {
+      return privacy is map &&
+        privacy.keys().hasOnly(['privateSession', 'publicPlaylists', 'tastePersonalization']) &&
+        isValidOptionalBool(privacy, 'privateSession') &&
+        isValidOptionalBool(privacy, 'publicPlaylists') &&
+        isValidOptionalBool(privacy, 'tastePersonalization');
+    }
+
+    function isValidSecuritySettings(security) {
+      return security is map &&
+        security.keys().hasOnly(['twoFactor', 'biometricLock']) &&
+        isValidOptionalBool(security, 'twoFactor') &&
+        isValidOptionalBool(security, 'biometricLock');
+    }
+
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map &&
+        prefs.keys().hasOnly([
+          'newReleases',
+          'curatedDrops',
+          'collaborations',
+          'offlineSync',
+          'quietHours'
+        ]) &&
+        isValidOptionalBool(prefs, 'newReleases') &&
+        isValidOptionalBool(prefs, 'curatedDrops') &&
+        isValidOptionalBool(prefs, 'collaborations') &&
+        isValidOptionalBool(prefs, 'offlineSync') &&
+        isValidOptionalBool(prefs, 'quietHours');
+    }
+
+    // Domain validator for users/{userId} — MUST be called on both create and update
+    function isValidUserDocument(data, userId) {
+      return data is map &&
+        data.keys().size() <= 25 &&
+        hasOnlyAllowedFields(data, [
+          'userId',
+          'profile',
+          'likedTrackIds',
+          'savedAlbumIds',
+          'savedPlaylistIds',
+          'followedArtistIds',
+          'downloadedTrackIds',
+          'offlineMode',
+          'recentlyPlayedIds',
+          'searchHistoryCount',
+          'customPlaylists',
+          'playlistTrackOverrides',
+          'audio',
+          'theme',
+          'app',
+          'privacy',
+          'security',
+          'notificationPrefs',
+          'notifications',
+          'tickets',
+          'listeningMinutesMonth',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        // Ownership integrity inside document body
+        'userId' in data &&
+        data.userId is string &&
+        data.userId == request.auth.uid &&
+        data.userId == userId &&
+        uidUnchanged() &&
+        // Profile validation (when present)
+        (!('profile' in data) || isValidProfile(data.profile)) &&
+        // Bounded collection lists to prevent resource exhaustion / 1MB payload DoS
+        isValidOptionalList(data, 'likedTrackIds', 500) &&
+        isValidOptionalList(data, 'savedAlbumIds', 500) &&
+        isValidOptionalList(data, 'savedPlaylistIds', 500) &&
+        isValidOptionalList(data, 'followedArtistIds', 500) &&
+        isValidOptionalList(data, 'downloadedTrackIds', 500) &&
+        isValidOptionalBool(data, 'offlineMode') &&
+        isValidOptionalList(data, 'recentlyPlayedIds', 50) &&
+        isValidOptionalNumber(data, 'searchHistoryCount', 0, 100000) &&
+        isValidOptionalList(data, 'customPlaylists', 500) &&
+        (!('playlistTrackOverrides' in data) ||
+          (data.playlistTrackOverrides is map && data.playlistTrackOverrides.keys().size() <= 500)) &&
+        // Nested settings maps
+        (!('audio' in data) || isValidAudioSettings(data.audio)) &&
+        (!('theme' in data) || isValidThemeSettings(data.theme)) &&
+        (!('app' in data) || isValidAppSettings(data.app)) &&
+        (!('privacy' in data) || isValidPrivacySettings(data.privacy)) &&
+        (!('security' in data) || isValidSecuritySettings(data.security)) &&
+        (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs)) &&
+        isValidOptionalList(data, 'notifications', 100) &&
+        isValidOptionalList(data, 'tickets', 100) &&
+        isValidOptionalNumber(data, 'listeningMinutesMonth', 0, 50000) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain validator for users/{userId}/tickets/{ticketId}
+    function isValidTicket(data, userId) {
+      return data is map &&
+        data.keys().size() <= 10 &&
+        hasOnlyAllowedFields(data, [
+          'id',
+          'userId',
+          'topic',
+          'subject',
+          'message',
+          'includeDiagnostics',
+          'createdAt'
+        ]) &&
+        hasRequiredFields(data, ['topic', 'subject', 'message']) &&
+        isValidOptionalString(data, 'id', 1, 64) &&
+        (!('userId' in data) ||
+          (data.userId is string && data.userId == request.auth.uid && data.userId == userId)) &&
+        isBoundedString(data.topic, 1, 100) &&
+        isBoundedString(data.subject, 1, 200) &&
+        isBoundedString(data.message, 1, 2000) &&
+        isValidOptionalBool(data, 'includeDiagnostics') &&
+        (!('createdAt' in data) ||
+          data.createdAt is timestamp ||
+          isBoundedString(data.createdAt, 1, 64));
+    }
+
+    // ---------------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------------
+
+    match /users/{userId} {
+      // Strictly owner-only read to prevent PII (email) and private state leaks
+      allow read: if isOwner(userId);
+
+      // Owner-only create with full schema, ownership, and size validation
+      allow create: if isOwner(userId) &&
+        isValidUserDocument(request.resource.data, userId);
+
+      // Owner-only update with full schema validation and immutable field protection
+      allow update: if isOwner(userId) &&
+        isValidUserDocument(request.resource.data, userId) &&
+        uidNotModified() &&
+        (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt']));
+
+      // Owner-only delete (allows account/data deletion)
+      allow delete: if isOwner(userId);
+
+      // Support tickets subcollection: owner-only read & create; immutable once submitted
+      match /tickets/{ticketId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidTicket(request.resource.data, userId);
+        allow update, delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // Default Deny Fallback
+    // ---------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
