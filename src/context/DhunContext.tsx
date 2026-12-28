@@ -53,6 +53,25 @@ export interface AuthUserInfo {
 export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline';
 
 const STORAGE_KEY = 'dhun_app_state_v1';
+const SESSION_MODE_KEY = 'dhun_session_mode_v1';
+
+function readSavedSessionMode(): 'account' | 'guest' | null {
+  try {
+    const val = localStorage.getItem(SESSION_MODE_KEY);
+    return val === 'account' || val === 'guest' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedSessionMode(mode: 'account' | 'guest' | null): void {
+  try {
+    if (mode) localStorage.setItem(SESSION_MODE_KEY, mode);
+    else localStorage.removeItem(SESSION_MODE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+}
 
 function loadPersistedState(): PersistedState {
   try {
@@ -139,6 +158,7 @@ interface DhunContextValue {
   deleteUploadedTrack: (trackId: string) => Promise<void>;
 
   // Profile, Auth & Settings Mutators
+  hasSavedSession: boolean;
   authUser: AuthUserInfo | null;
   authReady: boolean;
   cloudSyncStatus: CloudSyncStatus;
@@ -226,6 +246,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Firebase Auth & Firestore Cloud Sync state
   const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
+  const [hasSavedSession, setHasSavedSession] = useState<boolean>(() => Boolean(readSavedSessionMode()));
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('idle');
   const cloudHydratedUidRef = useRef<string | null>(null);
@@ -895,6 +916,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
         emailVerified: user.emailVerified,
         isAnonymous: user.isAnonymous,
       };
+      writeSavedSessionMode(user.isAnonymous ? 'guest' : 'account');
       setAuthUser(info);
       setAuthReady(true);
 
@@ -967,6 +989,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
       try {
         const user = await signInWithFirebase(email, password);
+        writeSavedSessionMode('account');
         setState((prev) => ({
           ...prev,
           profile: {
@@ -1000,6 +1023,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ): Promise<{ ok: boolean; error?: string }> => {
       try {
         const { user, verificationSent } = await signUpWithFirebase(email, password, name);
+        writeSavedSessionMode('account');
         const cleanName = name.trim() || 'Dhun Listener';
         const handleSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 14) || 'dhun';
         setState((prev) => ({
@@ -1077,6 +1101,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInDemo = useCallback(
     (email: string, name?: string) => {
+      writeSavedSessionMode('account');
       setState((prev) => ({
         ...prev,
         profile: {
@@ -1093,6 +1118,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const enterAsGuest = useCallback(() => {
+    writeSavedSessionMode('guest');
     setState((prev) => ({
       ...prev,
       profile: {
@@ -1107,6 +1133,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [replaceRoute]);
 
   const signOutAllDevices = useCallback(() => {
+    writeSavedSessionMode(null);
     audioEngine.pause();
     setIsPlaying(false);
     cloudHydratedUidRef.current = null;
@@ -1329,6 +1356,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     createUserPlaylist,
     uploadLocalMp3Files,
     deleteUploadedTrack,
+    hasSavedSession,
     authUser,
     authReady,
     cloudSyncStatus,

@@ -4,14 +4,18 @@ import { useDhun } from '../context/DhunContext';
 import { ARTWORK } from '../data/catalog';
 
 export const SplashScreen: React.FC = () => {
-  const { replaceRoute } = useDhun();
+  const { replaceRoute, authUser, authReady, hasSavedSession } = useDhun();
+
+  const shouldEnterHome = Boolean(authUser) || hasSavedSession;
 
   useEffect(() => {
+    // Keep returning logged-in / guest users signed in automatically instead of sending them back to Welcome.
+    const delayMs = authReady ? 650 : 1850;
     const timer = window.setTimeout(() => {
-      replaceRoute('welcome');
-    }, 1850);
+      replaceRoute(shouldEnterHome ? 'home' : 'welcome');
+    }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [replaceRoute]);
+  }, [replaceRoute, authReady, shouldEnterHome]);
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-between px-6 py-12 bg-dark-surface relative overflow-hidden">
@@ -41,10 +45,10 @@ export const SplashScreen: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={() => replaceRoute('welcome')}
+          onClick={() => replaceRoute(shouldEnterHome ? 'home' : 'welcome')}
           className="text-label-lg text-dark-primary hover:underline cursor-pointer"
         >
-          Continue to Sanctuary
+          {shouldEnterHome ? 'Open Dhun' : 'Continue to Sanctuary'}
         </button>
       </div>
     </div>
