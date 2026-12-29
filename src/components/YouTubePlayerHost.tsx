@@ -134,24 +134,22 @@ export const YouTubePlayerHost: React.FC = () => {
                   {playerError?.message || scriptError}
                 </p>
                 <div className="flex items-center gap-2 pt-1">
-                  <a
-                    href={currentVideo.watchUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="h-9 px-3 rounded-xl bg-dark-primary text-dark-on-primary text-label-sm font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <Icon name="open_in_new" className="text-[16px]" />
-                    <span>Open on YouTube</span>
-                  </a>
                   {queue.length > 1 && (
                     <button
                       type="button"
                       onClick={nextVideo}
-                      className="h-9 px-3 rounded-xl bg-dark-surface-container-high text-dark-on-surface text-label-sm font-semibold cursor-pointer"
+                      className="h-9 px-3 rounded-xl bg-dark-primary text-dark-on-primary text-label-sm font-semibold cursor-pointer"
                     >
                       Skip Next
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={dismissPlayer}
+                    className="h-9 px-3 rounded-xl bg-dark-surface-container-high text-dark-on-surface text-label-sm font-semibold cursor-pointer"
+                  >
+                    Close
+                  </button>
                 </div>
               </div>
             )}
@@ -181,22 +179,14 @@ export const YouTubePlayerHost: React.FC = () => {
 
               <div className="text-center min-w-0">
                 <p className="font-mono text-mono-sm uppercase tracking-widest text-dark-primary">
-                  YouTube Player
+                  Now Playing
                 </p>
                 <p className="text-body-sm text-dark-on-surface-variant truncate">
-                  Official IFrame · Full Playback
+                  Dhun Music Player
                 </p>
               </div>
 
-              <a
-                href={currentVideo.watchUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open video on YouTube"
-                className="w-11 h-11 rounded-full bg-dark-surface-container flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-high transition"
-              >
-                <Icon name="open_in_new" className="text-[20px]" />
-              </a>
+              <div className="w-11" />
             </header>
 
             {/* Video Slot Spacer (aligns with fixed z-[62] persistent YouTube IFrame above) */}
@@ -214,24 +204,22 @@ export const YouTubePlayerHost: React.FC = () => {
                       {playerError?.message || scriptError}
                     </p>
                     <div className="flex items-center gap-2.5 pt-1">
-                      <a
-                        href={currentVideo.watchUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-11 px-4 rounded-xl bg-dark-primary text-dark-on-primary text-label-lg inline-flex items-center gap-1.5"
-                      >
-                        <Icon name="open_in_new" className="text-[18px]" />
-                        <span>Watch on YouTube</span>
-                      </a>
                       {queue.length > 1 && (
                         <button
                           type="button"
                           onClick={nextVideo}
-                          className="h-11 px-4 rounded-xl bg-dark-surface-container-high text-dark-on-surface text-label-lg cursor-pointer"
+                          className="h-11 px-4 rounded-xl bg-dark-primary text-dark-on-primary text-label-lg cursor-pointer"
                         >
                           Next Track
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={dismissPlayer}
+                        className="h-11 px-4 rounded-xl bg-dark-surface-container-high text-dark-on-surface text-label-lg cursor-pointer"
+                      >
+                        Close
+                      </button>
                     </div>
                   </div>
                 )}
@@ -248,26 +236,12 @@ export const YouTubePlayerHost: React.FC = () => {
                   {currentVideo.channelTitle}
                   {currentVideo.viewsLabel ? ` · ${currentVideo.viewsLabel}` : ''}
                 </p>
-                <span className="font-mono text-mono-sm text-dark-primary shrink-0">YouTube</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-0.5 text-body-sm text-dark-outline">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyVideoId(currentVideo.videoId)}
-                  className="font-mono text-mono-sm text-dark-on-surface-variant hover:text-dark-primary inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <span>ID: {currentVideo.videoId}</span>
-                  <Icon name="content_copy" className="text-[14px]" />
-                </button>
-                <a
-                  href={currentVideo.watchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-label-sm text-dark-secondary hover:underline inline-flex items-center gap-1"
-                >
-                  <span>youtube.com</span>
-                  <Icon name="open_in_new" className="text-[14px]" />
-                </a>
+                {currentVideo.isOfficialChannel && (
+                  <span className="font-mono text-mono-sm text-dark-primary inline-flex items-center gap-1 shrink-0">
+                    <Icon name="verified" className="text-[14px]" />
+                    <span>Official</span>
+                  </span>
+                )}
               </div>
             </section>
 

@@ -986,36 +986,11 @@ export const LiveMediaScreen: React.FC = () => {
                               </button>
                             </div>
 
-                            {/* Video ID, Embeddable notice, and Direct YouTube Link */}
-                            <div className="mt-2 pt-2 border-t border-dark-outline-variant/25 flex items-center justify-between gap-2 text-body-sm">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleCopyText(item.videoId, `Copied ID ${item.videoId}`)
-                                  }
-                                  className="font-mono text-[11px] text-dark-outline hover:text-dark-primary inline-flex items-center gap-1 truncate cursor-pointer"
-                                >
-                                  <span>ID: {item.videoId}</span>
-                                  <Icon name="content_copy" className="text-[13px]" />
-                                </button>
-                                {item.embeddable === false && (
-                                  <span className="text-[11px] text-dark-error shrink-0">
-                                    · Embed disabled
-                                  </span>
-                                )}
-                              </div>
-
-                              <a
-                                href={item.watchUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[12px] font-medium text-dark-secondary hover:underline inline-flex items-center gap-1 shrink-0"
-                              >
-                                <span>YouTube</span>
-                                <Icon name="open_in_new" className="text-[14px]" />
-                              </a>
-                            </div>
+                            {item.embeddable === false && (
+                              <p className="mt-1.5 text-[11px] text-dark-error">
+                                Playback restricted by rights holder
+                              </p>
+                            )}
                           </article>
                         );
                       })}

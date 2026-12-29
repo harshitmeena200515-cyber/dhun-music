@@ -1281,25 +1281,6 @@ export const SearchScreen: React.FC = () => {
                         </button>
                       </div>
 
-                      <div className="mt-2 pt-1.5 border-t border-dark-outline-variant/25 flex items-center justify-between gap-2 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyVideoId(item.videoId)}
-                          className="font-mono text-dark-outline hover:text-dark-primary inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <span>ID: {item.videoId}</span>
-                          <Icon name="content_copy" className="text-[13px]" />
-                        </button>
-                        <a
-                          href={item.watchUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-dark-secondary hover:underline inline-flex items-center gap-1"
-                        >
-                          <span>Watch on YouTube</span>
-                          <Icon name="open_in_new" className="text-[13px]" />
-                        </a>
-                      </div>
                     </article>
                   );
                 })}

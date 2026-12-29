@@ -25,9 +25,11 @@ export const SplashScreen: React.FC = () => {
       <div className="h-6" />
 
       <div className="flex flex-col items-center text-center relative z-10">
-        <div className="w-24 h-24 rounded-[28px] bg-dark-surface-container-high border border-dark-primary/35 flex items-center justify-center shadow-2xl mb-6">
-          <Icon name="graphic_eq" className="text-[44px] text-dark-primary" />
-        </div>
+        <img
+          src="/dhun-logo.png"
+          alt="Dhun Music"
+          className="w-24 h-24 rounded-[28px] border border-dark-primary/35 shadow-2xl mb-6 object-cover"
+        />
         <h1 className="font-headline text-[42px] leading-[46px] font-bold tracking-tight text-dark-on-surface">
           Dhun
         </h1>
@@ -64,9 +66,11 @@ export const WelcomeScreen: React.FC = () => {
       <div className="pt-2">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-dark-surface-container-high border border-dark-primary/30 flex items-center justify-center">
-              <Icon name="graphic_eq" className="text-[20px] text-dark-primary" />
-            </div>
+            <img
+              src="/dhun-logo.png"
+              alt="Dhun Music"
+              className="w-9 h-9 rounded-xl border border-dark-primary/30 object-cover"
+            />
             <span className="font-headline text-title-lg text-dark-on-surface">Dhun</span>
           </div>
           <span className="font-mono text-mono-sm px-2.5 py-1 rounded-full bg-dark-surface-container text-dark-primary border border-dark-outline-variant/40">
