@@ -241,45 +241,7 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     window.addEventListener('dhun:local-playback-start', handleLocalStart);
-    useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
-      return;
-    }
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentVideo.title,
-        artist: currentVideo.channelTitle,
-        album: 'Dhun Music',
-        artwork: currentVideo.thumbnail
-          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
-          : [],
-      });
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-      navigator.mediaSession.setActionHandler('play', () => {
-        try {
-          playerRef.current?.playVideo();
-          setIsPlaying(true);
-        } catch {
-          // Ignore
-        }
-      });
-      navigator.mediaSession.setActionHandler('pause', () => {
-        try {
-          playerRef.current?.pauseVideo();
-          setIsPlaying(false);
-        } catch {
-          // Ignore
-        }
-      });
-      navigator.mediaSession.setActionHandler('nexttrack', () => {
-        nextVideoRef.current();
-      });
-    } catch {
-      // MediaSession not supported in some environments
-    }
-  }, [currentVideo, isPlaying]);
-
-  return () => {
+    return () => {
       window.removeEventListener('dhun:local-playback-start', handleLocalStart);
     };
   }, []);
@@ -299,88 +261,12 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         // Player may be transitioning
       }
     }, 500);
-    useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
-      return;
-    }
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentVideo.title,
-        artist: currentVideo.channelTitle,
-        album: 'Dhun Music',
-        artwork: currentVideo.thumbnail
-          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
-          : [],
-      });
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-      navigator.mediaSession.setActionHandler('play', () => {
-        try {
-          playerRef.current?.playVideo();
-          setIsPlaying(true);
-        } catch {
-          // Ignore
-        }
-      });
-      navigator.mediaSession.setActionHandler('pause', () => {
-        try {
-          playerRef.current?.pauseVideo();
-          setIsPlaying(false);
-        } catch {
-          // Ignore
-        }
-      });
-      navigator.mediaSession.setActionHandler('nexttrack', () => {
-        nextVideoRef.current();
-      });
-    } catch {
-      // MediaSession not supported in some environments
-    }
-  }, [currentVideo, isPlaying]);
-
-  return () => window.clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [isPlaying, activeSource]);
 
   // Destroy player on provider unmount
   useEffect(() => {
-    useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
-      return;
-    }
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentVideo.title,
-        artist: currentVideo.channelTitle,
-        album: 'Dhun Music',
-        artwork: currentVideo.thumbnail
-          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
-          : [],
-      });
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-      navigator.mediaSession.setActionHandler('play', () => {
-        try {
-          playerRef.current?.playVideo();
-          setIsPlaying(true);
-        } catch {
-          // Ignore
-        }
-      });
-      navigator.mediaSession.setActionHandler('pause', () => {
-        try {
-          playerRef.current?.pauseVideo();
-          setIsPlaying(false);
-        } catch {
-          // Ignore
-        }
-      });
-      navigator.mediaSession.setActionHandler('nexttrack', () => {
-        nextVideoRef.current();
-      });
-    } catch {
-      // MediaSession not supported in some environments
-    }
-  }, [currentVideo, isPlaying]);
-
-  return () => {
+    return () => {
       try {
         playerRef.current?.destroy();
       } catch {
@@ -533,7 +419,6 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       pausePlayback();
 
       if (!state.privacy.privateSession) {
-        // Track engagement from the outgoing video: quick skip (<=15s) vs completion (>=45s)
         const prevVideo = currentVideoRef.current;
         if (prevVideo && prevVideo.videoId !== video.videoId && playStartedAtRef.current > 0) {
           const elapsedSec = (Date.now() - playStartedAtRef.current) / 1000;
