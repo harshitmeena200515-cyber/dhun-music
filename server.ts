@@ -260,7 +260,7 @@ const OFFICIAL_CHANNEL_RE =
   /(t-series|sony\s*music|zee\s*music|\byrf\b|saregama|tips\s*official|speed\s*records|aditya\s*music|lahari\s*music|times\s*music|desi\s*melodies|white\s*hill|coke\s*studio|vevo|warner\s*music|universal\s*music|atlantic\s*records|republic\s*records|interscope|columbia\s*records|def\s*jam|eros\s*now|shemaroo|geet\s*mp3|jass\s*records|tseries|-\s*topic$|\bofficial\b|\brecords\b)/i;
 
 const UGC_SPAM_TITLE_RE =
-  /(whatsapp\s*status|full\s*screen\s*status|\bstatus\s*video\b|reaction\s*video|how\s*to\s*play|piano\s*tutorial|guitar\s*lesson|karaoke|instrumental\s*cover|\bcover\s*by\b|ai\s*cover|ringtone|8d\s*audio|slowed\s*[\+&]?\s*reverb|mashup\s*mix|fan\s*made)/i;
+  /(whatsapp\s*status|full\s*screen\s*status|\bstatus\s*video\b|reaction\s*video|how\s*to\s*play|piano\s*tutorial|guitar\s*lesson|karaoke|instrumental\s*cover|\bcover\s*by\b|ai\s*cover|ringtone|8d\s*audio|slowed\s*[\+&]?\s*reverb|mashup\s*mix|fan\s*made|\bvlog\b|unboxing|aesthetic\s*lyrics)/i;
 
 function isOfficialMusicChannel(channelTitle: string): boolean {
   return OFFICIAL_CHANNEL_RE.test(channelTitle);
@@ -272,10 +272,19 @@ function scoreOfficialMusicItem(item: NormalizedYouTubeItem, rawQuery: string): 
   const titleLower = item.title.toLowerCase();
   const channelLower = item.channelTitle.toLowerCase();
 
-  if (item.isOfficialChannel) score += 65;
-  if (/-\s*topic$/i.test(item.channelTitle) || /vevo$/i.test(channelLower)) score += 20;
+  if (item.isOfficialChannel) score += 70;
+  if (/-\s*topic$/i.test(item.channelTitle) || /vevo$/i.test(channelLower)) score += 22;
   if (/(official\s*(music\s*)?video|official\s*audio|lyrical|full\s*video|song)/i.test(titleLower)) {
     score += 22;
+  }
+
+  // Freshness boost for popular new releases from genuine artists & labels (within last 90 / 180 days)
+  if (item.publishedAt && (item.isOfficialChannel || item.viewCount >= 500_000)) {
+    const ageDays = (Date.now() - Date.parse(item.publishedAt)) / 86_400_000;
+    if (Number.isFinite(ageDays) && ageDays >= 0) {
+      if (ageDays <= 90) score += 26;
+      else if (ageDays <= 180) score += 14;
+    }
   }
 
   // Strong view-count authority signal so official label releases outrank user uploads
@@ -285,12 +294,12 @@ function scoreOfficialMusicItem(item: NormalizedYouTubeItem, rawQuery: string): 
 
   // Prefer full songs/music videos over Shorts
   if (!item.isShort && item.durationSec >= 90) score += 20;
-  else if (item.isShort || (item.durationSec > 0 && item.durationSec <= 60)) score -= 45;
+  else if (item.isShort || (item.durationSec > 0 && item.durationSec <= 60)) score -= 50;
 
-  // Demote fan covers / status / tutorials / slowed spam unless user asked for them
+  // Demote fan covers / creator uploads / tutorials / status spam unless explicitly queried
   const wantsAlt = /(lofi|slowed|cover|karaoke|status|remix|tutorial|shorts)/i.test(qLower);
   if (!wantsAlt && UGC_SPAM_TITLE_RE.test(item.title)) {
-    score -= 55;
+    score -= 65;
   }
 
   return score;
@@ -549,12 +558,14 @@ export function createApiApp() {
     }
 
     try {
+      // Fetch 25 trending candidates (exact same 1 quota unit) and rank verified famous labels first
+      const fetchPoolSize = Math.max(maxResults, 25);
       const url = new URL('https://www.googleapis.com/youtube/v3/videos');
       url.searchParams.set('part', 'snippet,contentDetails,statistics,status');
       url.searchParams.set('chart', 'mostPopular');
       url.searchParams.set('videoCategoryId', '10'); // Music category
       url.searchParams.set('regionCode', regionCode);
-      url.searchParams.set('maxResults', String(maxResults));
+      url.searchParams.set('maxResults', String(fetchPoolSize));
       if (pageToken) {
         url.searchParams.set('pageToken', pageToken);
       }
@@ -585,9 +596,9 @@ export function createApiApp() {
         .map((it) => normalizeYouTubeRecord(it, regionCode))
         .filter((it): it is NormalizedYouTubeItem => Boolean(it));
 
-      const items = [...rawItems].sort(
-        (a, b) => scoreOfficialMusicItem(b, '') - scoreOfficialMusicItem(a, ''),
-      );
+      const items = [...rawItems]
+        .sort((a, b) => scoreOfficialMusicItem(b, '') - scoreOfficialMusicItem(a, ''))
+        .slice(0, maxResults);
 
       const result = {
         items,

@@ -124,7 +124,7 @@ export const MiniPlayerAndNav: React.FC<{
 
   const activeTitle = isYouTubeActive ? yt.currentVideo!.title : currentTrack.title;
   const activeSubtitle = isYouTubeActive
-    ? `${yt.currentVideo!.channelTitle} · YouTube`
+    ? `${yt.currentVideo!.channelTitle} · Live`
     : `${currentTrack.artistName}${currentTrack.isLocalUpload ? ' · Local MP3' : ''}`;
   const activeArtwork = isYouTubeActive ? yt.currentVideo!.thumbnail : currentTrack.artwork;
   const activePlaying = isYouTubeActive ? yt.isPlaying : isPlaying;

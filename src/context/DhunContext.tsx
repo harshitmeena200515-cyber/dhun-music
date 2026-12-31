@@ -28,6 +28,7 @@ import type {
   Track,
 } from '../types';
 import {
+  checkGoogleRedirectResult,
   firebaseAuth,
   formatFirebaseAuthError,
   loadUserFromFirestore,
@@ -37,6 +38,7 @@ import {
   sendFirebasePasswordReset,
   signInGuestFirebase,
   signInWithFirebase,
+  signInWithGoogleFirebase,
   signOutFirebase,
   signUpWithFirebase,
   subscribeToAuth,
@@ -166,6 +168,7 @@ interface DhunContextValue {
     email: string,
     password: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  signInWithGoogleAccount: () => Promise<{ ok: boolean; error?: string }>;
   signUpWithEmailAccount: (
     email: string,
     password: string,
@@ -898,6 +901,16 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [showToast],
   );
 
+  // Handle returning OAuth redirect login (e.g. Android WebView / mobile Safari)
+  useEffect(() => {
+    void checkGoogleRedirectResult().then((user) => {
+      if (user) {
+        writeSavedSessionMode('account');
+        setHasSavedSession(true);
+      }
+    });
+  }, []);
+
   // Subscribe to Firebase Auth state and hydrate/initialize Firestore user document
   useEffect(() => {
     const unsubscribe = subscribeToAuth(async (user) => {
@@ -917,6 +930,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAnonymous: user.isAnonymous,
       };
       writeSavedSessionMode(user.isAnonymous ? 'guest' : 'account');
+      setHasSavedSession(true);
       setAuthUser(info);
       setAuthReady(true);
 
@@ -1014,6 +1028,32 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [replaceRoute, showToast],
   );
+
+  const signInWithGoogleAccount = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const user = await signInWithGoogleFirebase();
+      if (user) {
+        writeSavedSessionMode('account');
+        setHasSavedSession(true);
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            email: user.email || prev.profile.email,
+            name: user.displayName || prev.profile.name,
+            isGuest: false,
+          },
+        }));
+        replaceRoute('home');
+        showToast(`Signed in as ${user.displayName || user.email || 'Google user'}`);
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+  }, [replaceRoute, showToast]);
 
   const signUpWithEmailAccount = useCallback(
     async (
@@ -1361,6 +1401,7 @@ export const DhunProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authReady,
     cloudSyncStatus,
     signInWithEmailAccount,
+    signInWithGoogleAccount,
     signUpWithEmailAccount,
     resendVerificationEmail,
     refreshVerificationStatus,

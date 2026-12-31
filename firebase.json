@@ -5,7 +5,16 @@
   "auth": {
     "providers": {
       "anonymous": true,
-      "emailPassword": true
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Dhun Music",
+        "supportEmail": "harshitmeena200515@gmail.com",
+        "authorizedRedirectUris": [
+          "https://dhun-music-hm26.firebaseapp.com/__/auth/handler",
+          "https://dhun-music-beta.vercel.app/__/auth/handler",
+          "http://localhost:3000"
+        ]
+      }
     }
   }
 }

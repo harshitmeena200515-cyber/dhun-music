@@ -58,7 +58,14 @@ export const SplashScreen: React.FC = () => {
 };
 
 export const WelcomeScreen: React.FC = () => {
-  const { navigate, enterAsGuest } = useDhun();
+  const { navigate, enterAsGuest, signInWithGoogleAccount } = useDhun();
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const handleGoogleContinue = async () => {
+    setGoogleBusy(true);
+    await signInWithGoogleAccount();
+    setGoogleBusy(false);
+  };
 
   return (
     <div className="min-h-screen flex flex-col justify-between px-6 py-8 bg-dark-surface relative overflow-hidden">
@@ -114,10 +121,20 @@ export const WelcomeScreen: React.FC = () => {
       <div className="pt-8 space-y-3">
         <button
           type="button"
+          disabled={googleBusy}
+          onClick={() => void handleGoogleContinue()}
+          className="w-full h-13 rounded-full bg-white text-[#14121b] text-label-lg font-semibold flex items-center justify-center gap-2.5 shadow-md hover:brightness-95 active:scale-[0.98] disabled:opacity-60 transition cursor-pointer"
+        >
+          <Icon name="passkey" className="text-[20px] text-[#4285F4]" />
+          <span>{googleBusy ? 'Connecting Google...' : 'Continue with Google'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => navigate('login')}
           className="w-full h-13 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
         >
-          <span>Sign In to Dhun</span>
+          <span>Sign In with Email</span>
           <Icon name="arrow_forward" className="text-[18px]" />
         </button>
 
@@ -146,8 +163,8 @@ export const LoginScreen: React.FC = () => {
     navigate,
     goBack,
     signInWithEmailAccount,
+    signInWithGoogleAccount,
     requestPasswordReset,
-    signInDemo,
     enterAsGuest,
   } = useDhun();
   const [email, setEmail] = useState('');
@@ -275,11 +292,19 @@ export const LoginScreen: React.FC = () => {
       <div className="grid grid-cols-2 gap-3">
         <button
           type="button"
-          onClick={() => signInDemo('aarav@dhun.fm', 'Aarav Kapoor')}
-          className="h-12 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/50 text-label-lg text-dark-on-surface flex items-center justify-center gap-2 hover:bg-dark-surface-container-high transition cursor-pointer"
+          disabled={submitting}
+          onClick={() => {
+            setAuthError(null);
+            setSubmitting(true);
+            void signInWithGoogleAccount().then((res) => {
+              setSubmitting(false);
+              if (!res.ok && res.error) setAuthError(res.error);
+            });
+          }}
+          className="h-12 rounded-2xl bg-white text-[#14121b] font-semibold text-label-lg flex items-center justify-center gap-2 hover:brightness-95 transition cursor-pointer disabled:opacity-60"
         >
-          <Icon name="passkey" className="text-[19px] text-dark-primary" />
-          <span>Demo Preview</span>
+          <Icon name="passkey" className="text-[19px] text-[#4285F4]" />
+          <span>Google</span>
         </button>
         <button
           type="button"
@@ -306,7 +331,7 @@ export const LoginScreen: React.FC = () => {
 };
 
 export const SignupScreen: React.FC = () => {
-  const { navigate, goBack, signUpWithEmailAccount } = useDhun();
+  const { navigate, goBack, signUpWithEmailAccount, signInWithGoogleAccount } = useDhun();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -416,6 +441,23 @@ export const SignupScreen: React.FC = () => {
           className="mt-2 w-full h-13 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-60 transition cursor-pointer"
         >
           {submitting ? 'Creating Account...' : 'Start Listening'}
+        </button>
+
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => {
+            setAuthError(null);
+            setSubmitting(true);
+            void signInWithGoogleAccount().then((res) => {
+              setSubmitting(false);
+              if (!res.ok && res.error) setAuthError(res.error);
+            });
+          }}
+          className="w-full h-12 rounded-full bg-white text-[#14121b] text-label-lg font-semibold flex items-center justify-center gap-2 hover:brightness-95 transition cursor-pointer disabled:opacity-60"
+        >
+          <Icon name="passkey" className="text-[19px] text-[#4285F4]" />
+          <span>Continue with Google</span>
         </button>
       </form>
 

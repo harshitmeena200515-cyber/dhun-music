@@ -12,6 +12,200 @@ export interface YouTubeHistoryEntry {
 }
 
 const YT_HISTORY_KEY = 'dhun_yt_history_v1';
+const USER_ACTIVITY_KEY = 'dhun_user_activity_v1';
+
+export type MoodTag = 'romantic' | 'sad' | 'party' | 'chill' | 'sufi';
+
+export interface MoodPreset {
+  id: MoodTag;
+  label: string;
+  query: string;
+}
+
+export const MOOD_DISCOVERY_PRESETS: MoodPreset[] = [
+  { id: 'romantic', label: 'Romantic', query: 'Hindi Romantic Hits official' },
+  { id: 'party', label: 'Party', query: 'Latest Punjabi Bollywood Party Songs official' },
+  { id: 'sad', label: 'Sad & Soul', query: 'Hindi Sad Heartbreak Songs Arijit Singh' },
+  { id: 'chill', label: 'Lo-Fi Chill', query: 'Bollywood Lo-Fi Chill Acoustic' },
+  { id: 'sufi', label: 'Sufi & Ghazal', query: 'Coke Studio Sufi Ghazal live' },
+];
+
+export interface UserActivityState {
+  likedVideoIds: string[];
+  likedVideos: YouTubeHistoryEntry[];
+  playCounts: Record<string, number>;
+  completedCounts: Record<string, number>;
+  skippedCounts: Record<string, number>;
+  notInterestedIds: string[];
+  notInterestedArtists: string[];
+  artistScores: Record<string, number>;
+  moodScores: Record<MoodTag, number>;
+  recentSearches: string[];
+}
+
+const DEFAULT_ACTIVITY: UserActivityState = {
+  likedVideoIds: [],
+  likedVideos: [],
+  playCounts: {},
+  completedCounts: {},
+  skippedCounts: {},
+  notInterestedIds: [],
+  notInterestedArtists: [],
+  artistScores: {},
+  moodScores: { romantic: 0, sad: 0, party: 0, chill: 0, sufi: 0 },
+  recentSearches: [],
+};
+
+const MOOD_PATTERNS: Record<MoodTag, RegExp> = {
+  romantic: /romantic|love|ishq|pyar|dil|mohabbat|sanam|kesariya|tum hi|sajni|khwab/i,
+  sad: /sad|judai|dard|tadap|bewafa|broken|heartbreak|tanha|aansoo|alvida/i,
+  party: /party|dance|club|dj|bhangra|bass|remix|swag|patiala|tauba/i,
+  chill: /lofi|lo-fi|acoustic|unplugged|rain|monsoon|midnight|chill|slow|ambient/i,
+  sufi: /sufi|ghazal|qawwali|coke studio|raga|classical|nusrat|rahat|atif/i,
+};
+
+export function extractYouTubeMoodTags(title: string, channelTitle: string): MoodTag[] {
+  const hay = `${title} ${channelTitle}`;
+  const tags: MoodTag[] = [];
+  (Object.keys(MOOD_PATTERNS) as MoodTag[]).forEach((tag) => {
+    if (MOOD_PATTERNS[tag].test(hay)) tags.push(tag);
+  });
+  return tags;
+}
+
+export function getUserActivityState(): UserActivityState {
+  try {
+    const raw = localStorage.getItem(USER_ACTIVITY_KEY);
+    if (!raw) return DEFAULT_ACTIVITY;
+    const parsed = JSON.parse(raw) as Partial<UserActivityState>;
+    return {
+      ...DEFAULT_ACTIVITY,
+      ...parsed,
+      moodScores: { ...DEFAULT_ACTIVITY.moodScores, ...(parsed.moodScores || {}) },
+    };
+  } catch {
+    return DEFAULT_ACTIVITY;
+  }
+}
+
+function saveUserActivityState(next: UserActivityState): void {
+  try {
+    localStorage.setItem(USER_ACTIVITY_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('dhun:yt-history-updated'));
+  } catch {
+    // Ignore storage quota failures
+  }
+}
+
+export function toYouTubeHistoryEntry(video: YouTubeMusicItem): YouTubeHistoryEntry {
+  return {
+    videoId: video.videoId,
+    title: video.title,
+    channelTitle: video.channelTitle,
+    thumbnail: video.thumbnail,
+    durationSec: video.durationSec,
+    watchUrl: video.watchUrl,
+    regionCode: video.regionCode || 'IN',
+    playedAt: Date.now(),
+  };
+}
+
+export function toggleLikeYouTubeVideo(video: YouTubeMusicItem): boolean {
+  const act = getUserActivityState();
+  const exists = act.likedVideoIds.includes(video.videoId);
+  const artist = cleanArtistChannelName(video.channelTitle).toLowerCase();
+  const moods = extractYouTubeMoodTags(video.title, video.channelTitle);
+
+  const nextArtistScores = { ...act.artistScores };
+  if (artist) {
+    nextArtistScores[artist] = (nextArtistScores[artist] || 0) + (exists ? -3 : 4);
+  }
+  const nextMoodScores = { ...act.moodScores };
+  for (const m of moods) {
+    nextMoodScores[m] = (nextMoodScores[m] || 0) + (exists ? -2 : 3);
+  }
+
+  const next: UserActivityState = {
+    ...act,
+    likedVideoIds: exists
+      ? act.likedVideoIds.filter((id) => id !== video.videoId)
+      : [video.videoId, ...act.likedVideoIds].slice(0, 200),
+    likedVideos: exists
+      ? act.likedVideos.filter((v) => v.videoId !== video.videoId)
+      : [toYouTubeHistoryEntry(video), ...act.likedVideos.filter((v) => v.videoId !== video.videoId)].slice(0, 100),
+    artistScores: nextArtistScores,
+    moodScores: nextMoodScores,
+  };
+  saveUserActivityState(next);
+  return !exists;
+}
+
+export function markYouTubeNotInterested(video: YouTubeMusicItem): void {
+  const act = getUserActivityState();
+  const artist = cleanArtistChannelName(video.channelTitle).toLowerCase();
+  const nextArtistScores = { ...act.artistScores };
+  if (artist) {
+    nextArtistScores[artist] = (nextArtistScores[artist] || 0) - 5;
+  }
+  saveUserActivityState({
+    ...act,
+    notInterestedIds: Array.from(new Set([video.videoId, ...act.notInterestedIds])).slice(0, 200),
+    notInterestedArtists:
+      artist && !act.notInterestedArtists.includes(artist)
+        ? [artist, ...act.notInterestedArtists].slice(0, 50)
+        : act.notInterestedArtists,
+    artistScores: nextArtistScores,
+  });
+}
+
+export function recordYouTubeCompletion(video: YouTubeMusicItem): void {
+  const act = getUserActivityState();
+  const artist = cleanArtistChannelName(video.channelTitle).toLowerCase();
+  const moods = extractYouTubeMoodTags(video.title, video.channelTitle);
+  const nextArtistScores = { ...act.artistScores };
+  if (artist) nextArtistScores[artist] = (nextArtistScores[artist] || 0) + 3;
+  const nextMoodScores = { ...act.moodScores };
+  for (const m of moods) nextMoodScores[m] = (nextMoodScores[m] || 0) + 2;
+
+  saveUserActivityState({
+    ...act,
+    completedCounts: {
+      ...act.completedCounts,
+      [video.videoId]: (act.completedCounts[video.videoId] || 0) + 1,
+    },
+    artistScores: nextArtistScores,
+    moodScores: nextMoodScores,
+  });
+}
+
+export function recordYouTubeQuickSkip(video: YouTubeMusicItem): void {
+  const act = getUserActivityState();
+  const artist = cleanArtistChannelName(video.channelTitle).toLowerCase();
+  const nextArtistScores = { ...act.artistScores };
+  if (artist) nextArtistScores[artist] = (nextArtistScores[artist] || 0) - 1.5;
+
+  saveUserActivityState({
+    ...act,
+    skippedCounts: {
+      ...act.skippedCounts,
+      [video.videoId]: (act.skippedCounts[video.videoId] || 0) + 1,
+    },
+    artistScores: nextArtistScores,
+  });
+}
+
+export function recordSearchIntent(query: string): void {
+  const clean = query.trim();
+  if (clean.length < 2) return;
+  const act = getUserActivityState();
+  saveUserActivityState({
+    ...act,
+    recentSearches: [
+      clean,
+      ...act.recentSearches.filter((q) => q.toLowerCase() !== clean.toLowerCase()),
+    ].slice(0, 12),
+  });
+}
 
 export function getYouTubeListeningHistory(): YouTubeHistoryEntry[] {
   try {
@@ -43,7 +237,19 @@ export function recordYouTubePlay(video: YouTubeMusicItem): void {
     };
     const next = [entry, ...current.filter((item) => item.videoId !== video.videoId)].slice(0, 25);
     localStorage.setItem(YT_HISTORY_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent('dhun:yt-history-updated'));
+
+    const act = getUserActivityState();
+    const artist = cleanArtistChannelName(video.channelTitle).toLowerCase();
+    const nextArtistScores = { ...act.artistScores };
+    if (artist) nextArtistScores[artist] = (nextArtistScores[artist] || 0) + 1;
+    saveUserActivityState({
+      ...act,
+      playCounts: {
+        ...act.playCounts,
+        [video.videoId]: (act.playCounts[video.videoId] || 0) + 1,
+      },
+      artistScores: nextArtistScores,
+    });
   } catch {
     // Ignore storage quota failures
   }
@@ -325,6 +531,24 @@ export function buildPersonalizedQueries(params: {
     chips.push(chip);
   };
 
+  const act = getUserActivityState();
+
+  if (tastePersonalization) {
+    // Boost top engaged artists from completion/like/repeat scores first
+    const rankedArtists = Object.entries(act.artistScores)
+      .filter(([, score]) => score > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+    for (const [artistLower] of rankedArtists) {
+      pushChip({
+        id: `engaged-artist-${artistLower}`,
+        label: `Like ${artistLower.replace(/\b\w/g, (c) => c.toUpperCase())}`,
+        query: `${artistLower} official songs`,
+        kind: 'history',
+      });
+    }
+  }
+
   if (tastePersonalization && ytHistory.length > 0) {
     for (const item of ytHistory.slice(0, 4)) {
       const artist = cleanArtistChannelName(item.channelTitle);
@@ -378,6 +602,12 @@ export function buildPersonalizedQueries(params: {
   return chips.slice(0, 8);
 }
 
+/**
+ * Instagram-style Multi-Stage Recommendation Pipeline:
+ * 1) Filter out Not Interested tracks
+ * 2) Hybrid weighted scoring across Taste, Mood Similarity, Official Quality, Collaborative/Search, and Freshness
+ * 3) Final Artist Diversity reranking so no single artist floods back-to-back slots
+ */
 export function rankYouTubeItemsByTaste(
   items: YouTubeMusicItem[],
   ytHistory: YouTubeHistoryEntry[],
@@ -386,7 +616,15 @@ export function rankYouTubeItemsByTaste(
 ): YouTubeMusicItem[] {
   if (items.length <= 1) return items;
 
+  const activity = getUserActivityState();
+  const notInterestedSet = new Set(activity.notInterestedIds);
+  const notInterestedArtistSet = new Set(activity.notInterestedArtists);
+
+  const candidates = items.filter((item) => !notInterestedSet.has(item.videoId));
+  if (candidates.length === 0) return items;
+
   const activeLangKeys = resolveActiveLanguages(musicLanguages).map((l) => l.key);
+  const likedSet = new Set(activity.likedVideoIds);
   const recentArtistTokens = tastePersonalization
     ? ytHistory
         .slice(0, 8)
@@ -394,28 +632,79 @@ export function rankYouTubeItemsByTaste(
         .filter((name) => name.length >= 3)
     : [];
   const lastPlayedId = ytHistory[0]?.videoId;
+  const recentSearchTokens = activity.recentSearches
+    .slice(0, 6)
+    .flatMap((q) => q.toLowerCase().split(/\s+/))
+    .filter((w) => w.length >= 3);
 
-  return [...items]
+  const scored = candidates
     .map((item, idx) => {
-      let score = 0;
       const hay = `${item.title} ${item.channelTitle}`.toLowerCase();
+      const artistKey = cleanArtistChannelName(item.channelTitle).toLowerCase();
 
-      if (recentArtistTokens.some((token) => hay.includes(token))) {
-        score += 20;
+      // 1. Taste & Behaviour signal [0..1]
+      let tasteRaw = 0;
+      if (tastePersonalization) {
+        if (likedSet.has(item.videoId)) tasteRaw += 0.45;
+        tasteRaw += Math.min(0.4, (activity.completedCounts[item.videoId] || 0) * 0.25);
+        tasteRaw += Math.min(0.35, Math.max(0, (activity.artistScores[artistKey] || 0) * 0.08));
+        if (recentArtistTokens.some((tok) => hay.includes(tok))) tasteRaw += 0.35;
       }
-
-      for (const key of activeLangKeys) {
-        if (LANGUAGE_HINTS[key]?.test(hay)) {
-          score += 10;
-        }
+      if (activeLangKeys.some((key) => LANGUAGE_HINTS[key]?.test(hay))) {
+        tasteRaw += 0.35;
       }
+      const tasteScore = Math.min(1, tasteRaw);
 
-      if (item.videoId === lastPlayedId) {
-        score -= 3;
+      // 2. Mood / Content similarity [0..1]
+      const moods = extractYouTubeMoodTags(item.title, item.channelTitle);
+      let moodRaw = 0;
+      if (tastePersonalization && moods.length > 0) {
+        moodRaw = moods.reduce((acc, m) => acc + Math.max(0, activity.moodScores[m] || 0) * 0.1, 0);
       }
+      const moodScore = Math.min(1, moodRaw);
 
-      return { item, idx, score };
+      // 3. Collaborative / Search intent affinity [0..1]
+      const searchHits = recentSearchTokens.filter((tok) => hay.includes(tok)).length;
+      const collabScore = Math.min(1, searchHits * 0.25);
+
+      // 4. Official channel & view popularity [0..1]
+      const viewScore = item.viewCount > 0 ? Math.min(0.5, Math.log10(item.viewCount + 1) / 16) : 0.15;
+      const officialScore = (item.isOfficialChannel ? 0.5 : 0) + viewScore;
+
+      // 5. Freshness & Skip/Not-Interested Penalties
+      const freshnessScore = item.videoId === lastPlayedId ? 0 : 0.8;
+      const skipCount = activity.skippedCounts[item.videoId] || 0;
+      const skipPenalty =
+        skipCount * 0.35 + (notInterestedArtistSet.has(artistKey) ? 0.5 : 0);
+
+      const finalScore =
+        0.32 * tasteScore +
+        0.2 * moodScore +
+        0.18 * collabScore +
+        0.2 * officialScore +
+        0.1 * freshnessScore -
+        skipPenalty;
+
+      return { item, idx, artistKey, finalScore };
     })
-    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
-    .map((entry) => entry.item);
+    .sort((a, b) => (b.finalScore !== a.finalScore ? b.finalScore - a.finalScore : a.idx - b.idx));
+
+  // Final Stage: Artist Diversity Reranking (avoid > 2 same-artist tracks consecutively)
+  const result: YouTubeMusicItem[] = [];
+  const pool = [...scored];
+  while (pool.length > 0) {
+    let pickIndex = 0;
+    if (result.length >= 2) {
+      const prev1 = cleanArtistChannelName(result[result.length - 1].channelTitle).toLowerCase();
+      const prev2 = cleanArtistChannelName(result[result.length - 2].channelTitle).toLowerCase();
+      if (prev1 && prev1 === prev2) {
+        const altIdx = pool.findIndex((entry) => entry.artistKey !== prev1);
+        if (altIdx !== -1) pickIndex = altIdx;
+      }
+    }
+    const [chosen] = pool.splice(pickIndex, 1);
+    if (chosen) result.push(chosen.item);
+  }
+
+  return result;
 }

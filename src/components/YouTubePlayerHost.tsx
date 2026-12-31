@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { formatTime } from '../data/catalog';
@@ -15,7 +15,9 @@ const HIDE_DOCKED_ROUTES = new Set([
 ]);
 
 export const YouTubePlayerHost: React.FC = () => {
-  const { route, showToast } = useDhun();
+  const { route } = useDhun();
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const videoWrapperRef = useRef<HTMLDivElement | null>(null);
   const {
     activeSource,
     queue,
@@ -62,67 +64,103 @@ export const YouTubePlayerHost: React.FC = () => {
     return queue.slice(0, 12);
   }, [queue]);
 
-  const handleCopyVideoId = async (videoId: string) => {
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(videoId);
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
       }
-      showToast(`Copied ID ${videoId}`);
-    } catch {
-      showToast(videoId);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (!currentVideo && isFullscreen) setIsFullscreen(false);
+  }, [currentVideo, isFullscreen]);
+
+  const toggleFullscreen = async () => {
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      setExpandedOpen(true);
+      try {
+        await videoWrapperRef.current?.requestFullscreen?.();
+      } catch {
+        // CSS fixed-inset fullscreen stays active on WebView/mobile
+      }
+    } else {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+      } catch {
+        // Ignore
+      }
     }
   };
 
   return (
     <>
       {/*
-        SINGLE PERSISTENT YOUTUBE IFRAME CONTAINER:
-        Never unmounted and never display:none, so full song playback persists smoothly
-        while browsing any screen or toggling the video viewport on/off.
+        SINGLE PERSISTENT MEDIA IFRAME CONTAINER:
+        Never unmounted and never display:none, so playback persists smoothly
+        across mini-popup, expanded view, and fullscreen without interrupting audio.
       */}
       <div
+        ref={videoWrapperRef}
         aria-hidden={!isDockedVisible && !isExpandedVisible}
         className={
-          isExpandedVisible
-            ? 'fixed top-[68px] left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[358px] aspect-video z-[62] rounded-2xl overflow-hidden bg-black shadow-2xl border border-dark-outline-variant/60'
-            : isDockedVisible
-              ? 'fixed bottom-[152px] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[366px] aspect-video z-[35] rounded-2xl overflow-hidden bg-black shadow-2xl border border-dark-primary/50'
-              : 'fixed bottom-0 left-0 w-px h-px opacity-0 pointer-events-none overflow-hidden -z-10'
+          isFullscreen && Boolean(currentVideo)
+            ? 'fixed inset-0 w-screen h-screen z-[85] bg-black'
+            : isExpandedVisible
+              ? 'fixed top-[68px] left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[358px] aspect-video z-[62] rounded-2xl overflow-hidden bg-black shadow-2xl border border-dark-outline-variant/60'
+              : isDockedVisible
+                ? 'fixed bottom-[110px] right-3 sm:right-[calc(50%-183px)] w-48 aspect-video z-[45] rounded-xl overflow-hidden bg-black shadow-2xl border border-dark-primary/50'
+                : 'fixed bottom-0 left-0 w-px h-px opacity-0 pointer-events-none overflow-hidden -z-10'
         }
       >
         <div ref={hostContainerRef} className="w-full h-full" />
 
+        {isFullscreen && currentVideo && (
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            aria-label="Exit fullscreen"
+            className="absolute top-4 right-4 z-10 w-10 h-10 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+          >
+            <Icon name="fullscreen_exit" className="text-[22px]" />
+          </button>
+        )}
+
         {/* Docked compact video controls overlay */}
-        {isDockedVisible && currentVideo && (
+        {isDockedVisible && !isFullscreen && currentVideo && (
           <>
-            <div className="absolute top-0 inset-x-0 p-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-2 pointer-events-none">
-              <span className="text-[11px] font-medium text-white/95 truncate pl-1">
+            <div className="absolute top-0 inset-x-0 p-1.5 bg-gradient-to-b from-black/80 via-black/35 to-transparent flex items-center justify-between gap-1 pointer-events-none">
+              <span className="text-[10px] font-medium text-white/95 truncate pl-1">
                 {currentVideo.title}
               </span>
-              <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
+              <div className="flex items-center gap-0.5 shrink-0 pointer-events-auto">
                 <button
                   type="button"
-                  onClick={() => setExpandedOpen(true)}
-                  aria-label="Expand YouTube player"
-                  className="w-8 h-8 rounded-full bg-black/65 text-white hover:bg-black/85 flex items-center justify-center cursor-pointer"
+                  onClick={() => void toggleFullscreen()}
+                  aria-label="Fullscreen video"
+                  className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-black/85 flex items-center justify-center cursor-pointer"
                 >
-                  <Icon name="open_in_full" className="text-[16px]" />
+                  <Icon name="fullscreen" className="text-[15px]" />
                 </button>
                 <button
                   type="button"
-                  onClick={toggleShowVideo}
-                  aria-label="Hide video preview"
-                  className="w-8 h-8 rounded-full bg-black/65 text-white hover:bg-black/85 flex items-center justify-center cursor-pointer"
+                  onClick={() => setExpandedOpen(true)}
+                  aria-label="Expand player"
+                  className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-black/85 flex items-center justify-center cursor-pointer"
                 >
-                  <Icon name="videocam_off" className="text-[16px]" />
+                  <Icon name="open_in_full" className="text-[14px]" />
                 </button>
                 <button
                   type="button"
                   onClick={dismissPlayer}
-                  aria-label="Stop and close YouTube player"
-                  className="w-8 h-8 rounded-full bg-black/65 text-white hover:bg-black/85 flex items-center justify-center cursor-pointer"
+                  aria-label="Stop and close player"
+                  className="w-7 h-7 rounded-full bg-black/65 text-white hover:bg-black/85 flex items-center justify-center cursor-pointer"
                 >
-                  <Icon name="close" className="text-[16px]" />
+                  <Icon name="close" className="text-[14px]" />
                 </button>
               </div>
             </div>
@@ -186,7 +224,14 @@ export const YouTubePlayerHost: React.FC = () => {
                 </p>
               </div>
 
-              <div className="w-11" />
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                aria-label="Toggle fullscreen video"
+                className="w-11 h-11 rounded-full bg-dark-surface-container flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-high transition cursor-pointer"
+              >
+                <Icon name="fullscreen" className="text-[22px]" />
+              </button>
             </header>
 
             {/* Video Slot Spacer (aligns with fixed z-[62] persistent YouTube IFrame above) */}

@@ -1,7 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useDhun } from './DhunContext';
 import type { YouTubeMusicItem } from '../types';
-import { recordYouTubePlay } from '../utils/recommendations';
+import {
+  recordYouTubeCompletion,
+  recordYouTubePlay,
+  recordYouTubeQuickSkip,
+} from '../utils/recommendations';
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const VOLUME_STORAGE_KEY = 'dhun_yt_volume_v1';
@@ -205,7 +209,14 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const volumeRef = useRef<number>(volume);
   const isMutedRef = useRef<boolean>(isMuted);
   const currentTimeRef = useRef<number>(currentTime);
+  const currentVideoRef = useRef<YouTubeMusicItem | null>(currentVideo);
+  const playStartedAtRef = useRef<number>(0);
+  const completionRecordedForRef = useRef<string | null>(null);
   const nextVideoRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    currentVideoRef.current = currentVideo;
+  }, [currentVideo]);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -230,7 +241,45 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     window.addEventListener('dhun:local-playback-start', handleLocalStart);
-    return () => {
+    useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
+      return;
+    }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentVideo.title,
+        artist: currentVideo.channelTitle,
+        album: 'Dhun Music',
+        artwork: currentVideo.thumbnail
+          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
+          : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => {
+        try {
+          playerRef.current?.playVideo();
+          setIsPlaying(true);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        try {
+          playerRef.current?.pauseVideo();
+          setIsPlaying(false);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        nextVideoRef.current();
+      });
+    } catch {
+      // MediaSession not supported in some environments
+    }
+  }, [currentVideo, isPlaying]);
+
+  return () => {
       window.removeEventListener('dhun:local-playback-start', handleLocalStart);
     };
   }, []);
@@ -250,12 +299,88 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         // Player may be transitioning
       }
     }, 500);
-    return () => window.clearInterval(timer);
+    useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
+      return;
+    }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentVideo.title,
+        artist: currentVideo.channelTitle,
+        album: 'Dhun Music',
+        artwork: currentVideo.thumbnail
+          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
+          : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => {
+        try {
+          playerRef.current?.playVideo();
+          setIsPlaying(true);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        try {
+          playerRef.current?.pauseVideo();
+          setIsPlaying(false);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        nextVideoRef.current();
+      });
+    } catch {
+      // MediaSession not supported in some environments
+    }
+  }, [currentVideo, isPlaying]);
+
+  return () => window.clearInterval(timer);
   }, [isPlaying, activeSource]);
 
   // Destroy player on provider unmount
   useEffect(() => {
-    return () => {
+    useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
+      return;
+    }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentVideo.title,
+        artist: currentVideo.channelTitle,
+        album: 'Dhun Music',
+        artwork: currentVideo.thumbnail
+          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
+          : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => {
+        try {
+          playerRef.current?.playVideo();
+          setIsPlaying(true);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        try {
+          playerRef.current?.pauseVideo();
+          setIsPlaying(false);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        nextVideoRef.current();
+      });
+    } catch {
+      // MediaSession not supported in some environments
+    }
+  }, [currentVideo, isPlaying]);
+
+  return () => {
       try {
         playerRef.current?.destroy();
       } catch {
@@ -311,6 +436,7 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
           playerVars: {
             autoplay: 1,
             controls: 1,
+            fs: 1,
             rel: 0,
             modestbranding: 1,
             playsinline: 1,
@@ -358,6 +484,11 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
               } else if (state === YT.PlayerState.ENDED) {
                 setIsPlaying(false);
                 setIsBuffering(false);
+                const finished = currentVideoRef.current;
+                if (finished && completionRecordedForRef.current !== finished.videoId) {
+                  completionRecordedForRef.current = finished.videoId;
+                  recordYouTubeCompletion(finished);
+                }
                 if (queueRef.current.length > 1) {
                   nextVideoRef.current();
                 }
@@ -402,6 +533,19 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       pausePlayback();
 
       if (!state.privacy.privateSession) {
+        // Track engagement from the outgoing video: quick skip (<=15s) vs completion (>=45s)
+        const prevVideo = currentVideoRef.current;
+        if (prevVideo && prevVideo.videoId !== video.videoId && playStartedAtRef.current > 0) {
+          const elapsedSec = (Date.now() - playStartedAtRef.current) / 1000;
+          if (elapsedSec >= 2 && elapsedSec <= 15) {
+            recordYouTubeQuickSkip(prevVideo);
+          } else if (elapsedSec >= 45 && completionRecordedForRef.current !== prevVideo.videoId) {
+            completionRecordedForRef.current = prevVideo.videoId;
+            recordYouTubeCompletion(prevVideo);
+          }
+        }
+        playStartedAtRef.current = Date.now();
+        completionRecordedForRef.current = null;
         recordYouTubePlay(video);
       }
 
@@ -585,6 +729,44 @@ export const YouTubePlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     setPlayerError(null);
     setScriptError(null);
   }, []);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentVideo) {
+      return;
+    }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentVideo.title,
+        artist: currentVideo.channelTitle,
+        album: 'Dhun Music',
+        artwork: currentVideo.thumbnail
+          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
+          : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => {
+        try {
+          playerRef.current?.playVideo();
+          setIsPlaying(true);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        try {
+          playerRef.current?.pauseVideo();
+          setIsPlaying(false);
+        } catch {
+          // Ignore
+        }
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        nextVideoRef.current();
+      });
+    } catch {
+      // MediaSession not supported in some environments
+    }
+  }, [currentVideo, isPlaying]);
 
   return (
     <YouTubePlayerContext.Provider

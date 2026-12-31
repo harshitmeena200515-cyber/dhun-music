@@ -11,11 +11,17 @@ import type {
 } from '../types';
 import {
   buildPersonalizedQueries,
+  getUserActivityState,
   getYouTubeListeningHistory,
+  markYouTubeNotInterested,
+  MOOD_DISCOVERY_PRESETS,
   MUSIC_LANGUAGE_CATALOG,
   OFFICIAL_MUSIC_CHANNELS,
   rankYouTubeItemsByTaste,
+  recordSearchIntent,
   resolveActiveLanguages,
+  toggleLikeYouTubeVideo,
+  type UserActivityState,
   type YouTubeHistoryEntry,
 } from '../utils/recommendations';
 
@@ -63,9 +69,13 @@ export const LiveMediaScreen: React.FC = () => {
     [activeLanguages],
   );
   const [ytHistory, setYtHistory] = useState<YouTubeHistoryEntry[]>(getYouTubeListeningHistory);
+  const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
 
   useEffect(() => {
-    const refresh = () => setYtHistory(getYouTubeListeningHistory());
+    const refresh = () => {
+      setYtHistory(getYouTubeListeningHistory());
+      setUserActivity(getUserActivityState());
+    };
     window.addEventListener('dhun:yt-history-updated', refresh);
     return () => window.removeEventListener('dhun:yt-history-updated', refresh);
   }, []);
@@ -101,7 +111,7 @@ export const LiveMediaScreen: React.FC = () => {
   const [ytActiveQuery, setYtActiveQuery] = useState<string>(
     route.params?.mediaSource !== 'instagram' ? route.params?.initialQuery || '' : '',
   );
-  const [ytFilter, setYtFilter] = useState<'all' | 'videos' | 'shorts'>('videos');
+  const [ytFilter, setYtFilter] = useState<'famous' | 'all' | 'videos' | 'shorts'>('famous');
   const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
 
@@ -356,27 +366,28 @@ export const LiveMediaScreen: React.FC = () => {
   }, [status?.instagram.configured, sourceTab, igSubmittedQuery, igAudioType, loadInstagram]);
 
   const filteredYtItems = useMemo(() => {
-    const byType =
-      ytFilter === 'videos'
-        ? ytItems.filter((item) => !item.isShort)
-        : ytFilter === 'shorts'
-          ? ytItems.filter((item) => item.isShort)
-          : ytItems;
-
-    // Re-rank Trending feed so songs matching user's languages and played artists appear first
-    if (ytActiveQuery.trim().length < 2) {
-      return rankYouTubeItemsByTaste(
-        byType,
-        ytHistory,
-        state.app.musicLanguages,
-        state.privacy.tastePersonalization,
+    let byType = ytItems;
+    if (ytFilter === 'famous') {
+      const famousOnly = ytItems.filter(
+        (item) => !item.isShort && (item.isOfficialChannel || item.viewCount >= 500_000),
       );
+      byType = famousOnly.length > 0 ? famousOnly : ytItems.filter((item) => !item.isShort);
+    } else if (ytFilter === 'videos') {
+      byType = ytItems.filter((item) => !item.isShort);
+    } else if (ytFilter === 'shorts') {
+      byType = ytItems.filter((item) => item.isShort);
     }
-    return byType;
+
+    // Re-rank with Instagram-style multi-stage scoring (activity, moods, official quality, diversity)
+    return rankYouTubeItemsByTaste(
+      byType,
+      ytHistory,
+      state.app.musicLanguages,
+      state.privacy.tastePersonalization,
+    );
   }, [
     ytItems,
     ytFilter,
-    ytActiveQuery,
     ytHistory,
     state.app.musicLanguages,
     state.privacy.tastePersonalization,
@@ -407,11 +418,15 @@ export const LiveMediaScreen: React.FC = () => {
       showToast('Enter at least 2 characters to search YouTube');
       return;
     }
+    if (trimmed.length >= 2) {
+      recordSearchIntent(trimmed);
+    }
     skipNextDebounceRef.current = true;
     setYtActiveQuery(trimmed);
   };
 
   const handlePickSuggestion = (suggestion: string) => {
+    recordSearchIntent(suggestion);
     skipNextDebounceRef.current = true;
     setYtQuery(suggestion);
     setYtActiveQuery(suggestion);
@@ -474,44 +489,10 @@ export const LiveMediaScreen: React.FC = () => {
       />
 
       <main className="px-5 pt-2 space-y-5">
-        {/* Source Switcher */}
-        <div
-          role="tablist"
-          aria-label="Music discovery platform"
-          className="grid grid-cols-2 p-1 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sourceTab === 'youtube'}
-            onClick={() => setSourceTab('youtube')}
-            className={`h-11 rounded-xl text-label-lg flex items-center justify-center gap-2 transition cursor-pointer ${
-              sourceTab === 'youtube'
-                ? 'bg-dark-primary text-dark-on-primary shadow-sm'
-                : 'text-dark-on-surface-variant hover:text-dark-on-surface'
-            }`}
-          >
-            <Icon name="smart_display" filled={sourceTab === 'youtube'} className="text-[20px]" />
-            <span>YouTube Music</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sourceTab === 'instagram'}
-            onClick={() => setSourceTab('instagram')}
-            className={`h-11 rounded-xl text-label-lg flex items-center justify-center gap-2 transition cursor-pointer ${
-              sourceTab === 'instagram'
-                ? 'bg-dark-secondary text-dark-on-secondary shadow-sm'
-                : 'text-dark-on-surface-variant hover:text-dark-on-surface'
-            }`}
-          >
-            <Icon name="graphic_eq" className="text-[20px]" />
-            <span>Instagram Music</span>
-          </button>
-        </div>
+        <div className="mb-3" />
 
-        {/* ==================== YOUTUBE MUSIC DISCOVERY TAB ==================== */}
-        {sourceTab === 'youtube' && (
+        {/* ==================== OFFICIAL MUSIC DISCOVERY FEED ==================== */}
+        {true && (
           <div className="space-y-5">
             {/* Search Bar + Zero-Quota Suggestions */}
             <form onSubmit={handleYtSearchSubmit} className="space-y-3">
@@ -561,21 +542,7 @@ export const LiveMediaScreen: React.FC = () => {
                 )}
               </div>
 
-              {/* Quick Suggestion Chips when search input is empty */}
-              {ytQuery.trim().length === 0 && ytSuggestions.length > 0 && (
-                <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-5 px-5">
-                  {ytSuggestions.slice(0, 6).map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => handlePickSuggestion(s)}
-                      className="h-9 px-3.5 rounded-xl bg-dark-surface-container border border-dark-outline-variant/40 text-label-sm text-dark-on-surface-variant hover:text-dark-on-surface hover:border-dark-primary/50 shrink-0 transition cursor-pointer"
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {/* Quick Suggestion Chips removed so interface stays clean and clutter-free */}
 
               {/* Language Quick Filter Strip */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-5 px-5">
@@ -745,14 +712,14 @@ export const LiveMediaScreen: React.FC = () => {
               </section>
             ) : (
               <>
-                {/* Type Filter + Quota Summary */}
+                {/* Type Filter */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     {(
                       [
+                        { id: 'famous', label: 'Famous Channels' },
+                        { id: 'videos', label: 'All Videos' },
                         { id: 'all', label: 'All' },
-                        { id: 'videos', label: 'Music Videos' },
-                        { id: 'shorts', label: 'Shorts' },
                       ] as const
                     ).map((f) => (
                       <button
@@ -769,12 +736,6 @@ export const LiveMediaScreen: React.FC = () => {
                       </button>
                     ))}
                   </div>
-
-                  {status?.youtube.quota && (
-                    <span className="font-mono text-mono-sm text-dark-outline tabular-nums">
-                      {status.youtube.quota.usedUnits} / {status.youtube.quota.dailyLimitUnits} u
-                    </span>
-                  )}
                 </div>
 
                 {/* Quota / Invalid Key / API Error Banner */}
@@ -837,7 +798,7 @@ export const LiveMediaScreen: React.FC = () => {
                           <h2 className="font-headline text-title-lg text-dark-on-surface">
                             Trending &amp; Recommended
                           </h2>
-                          <span className="font-mono text-mono-sm text-dark-primary">YouTube</span>
+                          <span className="font-mono text-mono-sm text-dark-primary">Official</span>
                         </div>
                         <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 pb-1">
                           {spotlightItems.map((item) => {
@@ -898,11 +859,11 @@ export const LiveMediaScreen: React.FC = () => {
                       <div className="flex items-center justify-between">
                         <h2 className="font-headline text-title-lg text-dark-on-surface">
                           {ytActiveQuery
-                            ? `YouTube Results (${filteredYtItems.length})`
+                            ? `Results (${filteredYtItems.length})`
                             : `Top Music (${filteredYtItems.length})`}
                         </h2>
                         <span className="text-body-sm text-dark-on-surface-variant">
-                          Full IFrame Playback
+                          Official Channels
                         </span>
                       </div>
 
@@ -958,32 +919,68 @@ export const LiveMediaScreen: React.FC = () => {
                                     <span className="truncate">
                                       {item.channelTitle}
                                       {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
-                                      {item.isShort ? ' · Short' : ''} · YouTube
+                                      {item.isShort ? ' · Short' : ''}
                                     </span>
                                   </p>
                                 </button>
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={() => handlePlayVideo(item)}
-                                aria-label={
-                                  isActivePlaying
-                                    ? `Pause ${item.title}`
-                                    : `Play ${item.title}`
-                                }
-                                className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition cursor-pointer ${
-                                  isCurrent
-                                    ? 'bg-dark-primary text-dark-on-primary'
-                                    : 'bg-dark-surface-container-high text-dark-primary hover:bg-dark-primary hover:text-dark-on-primary'
-                                }`}
-                              >
-                                <Icon
-                                  name={isActivePlaying ? 'pause' : 'play_arrow'}
-                                  filled
-                                  className="text-[22px]"
-                                />
-                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nowLiked = toggleLikeYouTubeVideo(item);
+                                    showToast(
+                                      nowLiked
+                                        ? 'Liked · Feed will prioritize similar songs'
+                                        : 'Removed like',
+                                    );
+                                  }}
+                                  aria-label="Like song"
+                                  className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-secondary cursor-pointer"
+                                >
+                                  <Icon
+                                    name="favorite"
+                                    filled={userActivity.likedVideoIds.includes(item.videoId)}
+                                    className={`text-[18px] ${
+                                      userActivity.likedVideoIds.includes(item.videoId)
+                                        ? 'text-dark-secondary'
+                                        : ''
+                                    }`}
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    markYouTubeNotInterested(item);
+                                    showToast('Hidden · Fewer songs like this');
+                                  }}
+                                  aria-label="Not interested"
+                                  className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-error cursor-pointer"
+                                >
+                                  <Icon name="thumb_down" className="text-[17px]" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayVideo(item)}
+                                  aria-label={
+                                    isActivePlaying
+                                      ? `Pause ${item.title}`
+                                      : `Play ${item.title}`
+                                  }
+                                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition cursor-pointer ${
+                                    isCurrent
+                                      ? 'bg-dark-primary text-dark-on-primary'
+                                      : 'bg-dark-surface-container-high text-dark-primary hover:bg-dark-primary hover:text-dark-on-primary'
+                                  }`}
+                                >
+                                  <Icon
+                                    name={isActivePlaying ? 'pause' : 'play_arrow'}
+                                    filled
+                                    className="text-[20px]"
+                                  />
+                                </button>
+                              </div>
                             </div>
 
                             {item.embeddable === false && (
@@ -1017,190 +1014,6 @@ export const LiveMediaScreen: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== INSTAGRAM MUSIC TAB ==================== */}
-        {sourceTab === 'instagram' && (
-          <div className="space-y-4">
-            <form onSubmit={handleIgSearchSubmit} className="space-y-3">
-              <div className="relative flex items-center">
-                <Icon
-                  name="search"
-                  className="text-[20px] text-dark-on-surface-variant absolute left-3.5 pointer-events-none"
-                />
-                <input
-                  type="search"
-                  value={igQuery}
-                  onChange={(e) => setIgQuery(e.target.value)}
-                  placeholder="Search Instagram trending music..."
-                  className="w-full h-12 pl-11 pr-20 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface placeholder:text-dark-outline focus:border-dark-secondary focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="absolute right-1.5 h-9 px-3.5 rounded-xl bg-dark-secondary text-dark-on-secondary text-label-sm font-semibold cursor-pointer"
-                >
-                  Go
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setIgAudioType('music')}
-                    className={`h-9 px-3 rounded-xl text-label-sm border transition cursor-pointer ${
-                      igAudioType === 'music'
-                        ? 'bg-dark-secondary/20 text-dark-secondary border-dark-secondary/50'
-                        : 'bg-dark-surface-container text-dark-on-surface-variant border-dark-outline-variant/40'
-                    }`}
-                  >
-                    Licensed Music
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIgAudioType('original_sound')}
-                    className={`h-9 px-3 rounded-xl text-label-sm border transition cursor-pointer ${
-                      igAudioType === 'original_sound'
-                        ? 'bg-dark-secondary/20 text-dark-secondary border-dark-secondary/50'
-                        : 'bg-dark-surface-container text-dark-on-surface-variant border-dark-outline-variant/40'
-                    }`}
-                  >
-                    Original Sounds
-                  </button>
-                </div>
-
-                {igSubmittedQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIgQuery('');
-                      setIgSubmittedQuery('');
-                    }}
-                    className="text-label-sm text-dark-primary hover:underline cursor-pointer"
-                  >
-                    Trending
-                  </button>
-                )}
-              </div>
-            </form>
-
-            {status && !status.instagram.configured ? (
-              <section className="p-5 rounded-3xl bg-dark-surface-container border border-dark-outline-variant/50 space-y-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-dark-secondary/15 text-dark-secondary flex items-center justify-center shrink-0">
-                    <Icon name="graphic_eq" className="text-[22px]" />
-                  </div>
-                  <div>
-                    <h2 className="font-headline text-title-lg text-dark-on-surface">
-                      Connect Instagram Music API
-                    </h2>
-                    <p className="text-body-sm text-dark-on-surface-variant">
-                      Official Meta Graph API · GET /ig_audio
-                    </p>
-                  </div>
-                </div>
-                <p className="text-body-sm text-dark-on-surface-variant leading-relaxed">
-                  Add <code className="font-mono text-dark-secondary">META_ACCESS_TOKEN</code> and{' '}
-                  <code className="font-mono text-dark-secondary">IG_BUSINESS_ACCOUNT_ID</code> in
-                  your server <code className="font-mono">.env</code> file to discover official
-                  Instagram trending music and Reels audio metadata.
-                </p>
-                <div className="p-3 rounded-2xl bg-dark-surface-container-lowest border border-dark-outline-variant/40 text-body-sm text-dark-on-surface-variant space-y-1">
-                  <p className="font-mono text-mono-sm text-dark-primary uppercase tracking-wider">
-                    Official Meta Requirements
-                  </p>
-                  <p>1. Instagram Business or Creator account linked to a Facebook Page.</p>
-                  <p>2. Generate a Meta Graph API token with Instagram permissions.</p>
-                  <p>
-                    3. Meta returns authorized third-party audio metadata only (no audio file
-                    downloads).
-                  </p>
-                </div>
-              </section>
-            ) : (
-              <>
-                {igError && (
-                  <div className="p-4 rounded-2xl bg-dark-error-container/40 border border-dark-error/40 text-body-sm text-dark-on-error-container">
-                    {igError}
-                  </div>
-                )}
-
-                {igLoading ? (
-                  <div className="space-y-2.5">
-                    {[1, 2, 3, 4].map((n) => (
-                      <div
-                        key={n}
-                        className="h-18 rounded-2xl bg-dark-surface-container animate-pulse"
-                      />
-                    ))}
-                  </div>
-                ) : igItems.length === 0 ? (
-                  <div className="p-6 rounded-3xl bg-dark-surface-container border border-dark-outline-variant/40 text-center">
-                    <Icon name="music_off" className="text-[32px] text-dark-outline mb-2" />
-                    <p className="text-title-md text-dark-on-surface">No Instagram audio returned</p>
-                    <p className="text-body-sm text-dark-on-surface-variant mt-1">
-                      Try searching a different song title or switch to Original Sounds.
-                    </p>
-                  </div>
-                ) : (
-                  <section className="space-y-2.5">
-                    {igItems.map((track) => (
-                      <div
-                        key={track.id}
-                        className="flex items-center gap-3 p-2.5 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/35"
-                      >
-                        {track.trendingRank && (
-                          <span className="font-mono text-mono-sm text-dark-secondary w-5 text-center tabular-nums shrink-0">
-                            {track.trendingRank}
-                          </span>
-                        )}
-                        <ArtworkImg
-                          src={track.coverArtwork}
-                          alt={track.title}
-                          className="w-12 h-12 rounded-xl shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-title-md text-dark-on-surface truncate">
-                            {track.title}
-                          </p>
-                          <p className="text-body-sm text-dark-on-surface-variant truncate">
-                            {track.artistName}
-                            {track.durationSec > 0 ? ` · ${formatTime(track.durationSec)}` : ''}
-                            {track.isExplicit ? ' · Explicit' : ''} · Instagram
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleFindOnYouTube(track)}
-                          aria-label={`Find ${track.title} on YouTube`}
-                          className="w-10 h-10 rounded-full bg-dark-primary/15 text-dark-primary flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <Icon name="smart_display" className="text-[20px]" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleCopyText(
-                              `${track.title} - ${track.artistName}`,
-                              'Copied track name',
-                            )
-                          }
-                          aria-label={`Copy ${track.title}`}
-                          className="w-10 h-10 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <Icon name="content_copy" className="text-[18px]" />
-                        </button>
-                      </div>
-                    ))}
-                  </section>
-                )}
-
-                <p className="text-body-sm text-dark-outline text-center pt-1">
-                  Powered by Meta Graph API (<span className="font-mono">GET /ig_audio</span>) ·
-                  Licensed third-party metadata only
-                </p>
-              </>
-            )}
-          </div>
-        )}
       </main>
 
       <MiniPlayerAndNav activeTab="search" />

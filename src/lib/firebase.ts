@@ -1,12 +1,19 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInAnonymously,
   signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type Auth,
@@ -42,6 +49,9 @@ if (isFirebaseConfigured) {
   appInstance = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   authInstance = getAuth(appInstance);
   dbInstance = getFirestore(appInstance);
+  void setPersistence(authInstance, indexedDBLocalPersistence).catch(() =>
+    setPersistence(authInstance!, browserLocalPersistence).catch(() => {}),
+  );
 }
 
 export const firebaseApp = appInstance;
@@ -68,6 +78,12 @@ export function formatFirebaseAuthError(err: unknown): string {
       return 'Too many attempts. Please wait a minute and try again.';
     case 'auth/network-request-failed':
       return 'Network error while reaching Firebase Auth.';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in popup was closed before completing login.';
+    case 'auth/unauthorized-domain':
+      return 'This domain needs to be added to Firebase Console -> Auth -> Authorized domains.';
+    case 'auth/operation-not-allowed':
+      return 'Google Sign-In is not enabled in Firebase Authentication yet.';
     default:
       return err instanceof Error && err.message
         ? err.message
@@ -110,6 +126,37 @@ export async function signInGuestFirebase(): Promise<User | null> {
   if (!firebaseAuth) return null;
   const cred = await signInAnonymously(firebaseAuth);
   return cred.user;
+}
+
+export async function signInWithGoogleFirebase(): Promise<User | null> {
+  if (!firebaseAuth) throw new Error('Firebase Auth is not initialized.');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const cred = await signInWithPopup(firebaseAuth, provider);
+    return cred.user;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code || '')
+        : '';
+    // In mobile WebViews or strict popup blockers, fall back cleanly to OAuth redirect flow
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(firebaseAuth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function checkGoogleRedirectResult(): Promise<User | null> {
+  if (!firebaseAuth) return null;
+  try {
+    const res = await getRedirectResult(firebaseAuth);
+    return res?.user || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function sendFirebasePasswordReset(email: string): Promise<void> {
