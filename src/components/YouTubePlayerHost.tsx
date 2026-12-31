@@ -2,6 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { formatTime } from '../data/catalog';
+import {
+  getUserActivityState,
+  markYouTubeNotInterested,
+  toggleLikeYouTubeVideo,
+  type UserActivityState,
+} from '../utils/recommendations';
 import { ArtworkImg, Icon } from './SharedUI';
 
 const HIDE_DOCKED_ROUTES = new Set([
@@ -15,9 +21,16 @@ const HIDE_DOCKED_ROUTES = new Set([
 ]);
 
 export const YouTubePlayerHost: React.FC = () => {
-  const { route } = useDhun();
+  const { route, showToast } = useDhun();
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
   const videoWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setUserActivity(getUserActivityState());
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    return () => window.removeEventListener('dhun:yt-history-updated', refresh);
+  }, []);
   const {
     activeSource,
     queue,
@@ -271,8 +284,8 @@ export const YouTubePlayerHost: React.FC = () => {
               </div>
             </div>
 
-            {/* Track Metadata */}
-            <section className="px-5 pt-5 space-y-2">
+            {/* Track Metadata + Like / Not Interested Controls */}
+            <section className="px-5 pt-5 space-y-2.5">
               <h2 className="font-headline text-headline-md text-dark-on-surface leading-snug line-clamp-2">
                 {currentVideo.title}
               </h2>
@@ -287,6 +300,42 @@ export const YouTubePlayerHost: React.FC = () => {
                     <span>Official</span>
                   </span>
                 )}
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const liked = toggleLikeYouTubeVideo(currentVideo);
+                    showToast(liked ? 'Liked · Feed personalized' : 'Removed like');
+                  }}
+                  className={`h-9 px-3.5 rounded-full border text-label-sm inline-flex items-center gap-1.5 cursor-pointer ${
+                    userActivity.likedVideoIds.includes(currentVideo.videoId)
+                      ? 'bg-dark-secondary/20 border-dark-secondary text-dark-secondary'
+                      : 'bg-dark-surface-container border-dark-outline-variant/50 text-dark-on-surface'
+                  }`}
+                >
+                  <Icon
+                    name="favorite"
+                    filled={userActivity.likedVideoIds.includes(currentVideo.videoId)}
+                    className="text-[16px]"
+                  />
+                  <span>
+                    {userActivity.likedVideoIds.includes(currentVideo.videoId) ? 'Liked' : 'Like'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    markYouTubeNotInterested(currentVideo);
+                    showToast('Hidden · Skipping to next song');
+                    if (queue.length > 1) nextVideo();
+                    else dismissPlayer();
+                  }}
+                  className="h-9 px-3.5 rounded-full bg-dark-surface-container border border-dark-outline-variant/50 text-label-sm text-dark-on-surface-variant hover:text-dark-error inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="thumb_down" className="text-[16px]" />
+                  <span>Not Interested</span>
+                </button>
               </div>
             </section>
 

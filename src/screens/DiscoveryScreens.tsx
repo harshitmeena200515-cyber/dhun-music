@@ -63,6 +63,7 @@ export const HomeBentoScreen: React.FC = () => {
     playTrack,
     navigate,
     openMoreOptions,
+    showToast,
   } = useDhun();
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -314,59 +315,92 @@ export const HomeBentoScreen: React.FC = () => {
                 const isCurrent =
                   ytPlayer.activeSource === 'youtube' &&
                   ytPlayer.currentVideo?.videoId === item.videoId;
+                const isLiked = userActivity.likedVideoIds.includes(item.videoId);
                 return (
-                  <button
+                  <div
                     key={`home-yt-${item.videoId}`}
-                    type="button"
-                    onClick={() =>
-                      isCurrent
-                        ? ytPlayer.togglePlay()
-                        : ytPlayer.playVideo(item, rankedHomeVideos)
-                    }
-                    className={`w-56 shrink-0 rounded-2xl overflow-hidden bg-dark-surface-container border text-left transition active:scale-[0.98] cursor-pointer ${
+                    className={`w-56 shrink-0 rounded-2xl overflow-hidden bg-dark-surface-container border transition ${
                       isCurrent
                         ? 'border-dark-primary ring-1 ring-dark-primary/40'
                         : 'border-dark-outline-variant/40 hover:border-dark-primary/50'
                     }`}
                   >
-                    <div className="relative aspect-video bg-dark-surface-container-lowest">
-                      <ArtworkImg
-                        src={item.thumbnail}
-                        alt={item.title}
-                        className="w-full h-full"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
-                      <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center shadow-md">
-                        <Icon
-                          name={isCurrent && ytPlayer.isPlaying ? 'pause' : 'play_arrow'}
-                          filled
-                          className="text-[20px]"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isCurrent
+                          ? ytPlayer.togglePlay()
+                          : ytPlayer.playVideo(item, rankedHomeVideos)
+                      }
+                      className="w-full text-left block cursor-pointer"
+                    >
+                      <div className="relative aspect-video bg-dark-surface-container-lowest">
+                        <ArtworkImg
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="w-full h-full"
                         />
-                      </span>
-                      {(item.durationSec > 0 || item.isLive) && (
-                        <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white tabular-nums">
-                          {item.isLive ? 'LIVE' : formatTime(item.durationSec)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="p-3">
-                      <p className="text-label-lg text-dark-on-surface line-clamp-1">
-                        {item.title}
-                      </p>
-                      <p className="text-body-sm text-dark-on-surface-variant flex items-center gap-1 truncate mt-0.5">
-                        {item.isOfficialChannel && (
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                        <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center shadow-md">
                           <Icon
-                            name="verified"
-                            className="text-[13px] text-dark-primary shrink-0"
+                            name={isCurrent && ytPlayer.isPlaying ? 'pause' : 'play_arrow'}
+                            filled
+                            className="text-[20px]"
                           />
-                        )}
-                        <span className="truncate">
-                          {item.channelTitle}
-                          {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
                         </span>
-                      </p>
+                        {(item.durationSec > 0 || item.isLive) && (
+                          <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white tabular-nums">
+                            {item.isLive ? 'LIVE' : formatTime(item.durationSec)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="px-3 pt-2.5 pb-1">
+                        <p className="text-label-lg text-dark-on-surface line-clamp-1">
+                          {item.title}
+                        </p>
+                        <p className="text-body-sm text-dark-on-surface-variant flex items-center gap-1 truncate mt-0.5">
+                          {item.isOfficialChannel && (
+                            <Icon
+                              name="verified"
+                              className="text-[13px] text-dark-primary shrink-0"
+                            />
+                          )}
+                          <span className="truncate">
+                            {item.channelTitle}
+                            {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
+                          </span>
+                        </p>
+                      </div>
+                    </button>
+                    <div className="px-3 pb-2 pt-1 flex items-center justify-between border-t border-dark-outline-variant/20">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const liked = toggleLikeYouTubeVideo(item);
+                          showToast(liked ? 'Liked · Feed personalized' : 'Removed like');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-dark-on-surface-variant hover:text-dark-secondary cursor-pointer"
+                      >
+                        <Icon
+                          name="favorite"
+                          filled={isLiked}
+                          className={`text-[15px] ${isLiked ? 'text-dark-secondary' : ''}`}
+                        />
+                        <span>{isLiked ? 'Liked' : 'Like'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markYouTubeNotInterested(item);
+                          showToast('Hidden · Fewer songs like this');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-dark-on-surface-variant hover:text-dark-error cursor-pointer"
+                      >
+                        <Icon name="thumb_down" className="text-[14px]" />
+                        <span>Not Interested</span>
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -377,7 +411,7 @@ export const HomeBentoScreen: React.FC = () => {
               className="w-full p-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 text-left flex items-center justify-between cursor-pointer"
             >
               <div>
-                <p className="text-title-md text-dark-on-surface">Open YouTube Music &amp; Videos</p>
+                <p className="text-title-md text-dark-on-surface">Browse Official Music &amp; Videos</p>
                 <p className="text-body-sm text-dark-on-surface-variant">
                   Stream official music channels and search videos live
                 </p>
