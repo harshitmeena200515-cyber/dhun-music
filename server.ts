@@ -257,7 +257,7 @@ interface NormalizedYouTubeItem {
 }
 
 const OFFICIAL_CHANNEL_RE =
-  /(t-series|sony\s*music|zee\s*music|\byrf\b|saregama|tips\s*official|speed\s*records|aditya\s*music|lahari\s*music|times\s*music|desi\s*melodies|white\s*hill|coke\s*studio|vevo|warner\s*music|universal\s*music|atlantic\s*records|republic\s*records|interscope|columbia\s*records|def\s*jam|eros\s*now|shemaroo|geet\s*mp3|jass\s*records|tseries|-\s*topic$|\bofficial\b|\brecords\b)/i;
+  /(t-series|sony\s*music|zee\s*music|\byrf\b|saregama|tips\s*official|tips\s*industries|speed\s*records|aditya\s*music|lahari\s*music|times\s*music|desi\s*melodies|white\s*hill|coke\s*studio|vevo|warner\s*music|universal\s*music|atlantic\s*records|republic\s*records|interscope|columbia\s*records|def\s*jam|eros\s*now|shemaroo|geet\s*mp3|jass\s*records|tseries|wyb|vyrlofficials|-\s*topic$)/i;
 
 const UGC_SPAM_TITLE_RE =
   /(whatsapp\s*status|full\s*screen\s*status|\bstatus\s*video\b|reaction\s*video|how\s*to\s*play|piano\s*tutorial|guitar\s*lesson|karaoke|instrumental\s*cover|\bcover\s*by\b|ai\s*cover|ringtone|8d\s*audio|slowed\s*[\+&]?\s*reverb|mashup\s*mix|fan\s*made|\bvlog\b|unboxing|aesthetic\s*lyrics)/i;
@@ -328,11 +328,11 @@ function scoreOfficialMusicItem(
 const SERVER_REGIONAL_FILTERS: Array<{ key: string; re: RegExp }> = [
   {
     key: 'telugu',
-    re: /[\u0C00-\u0C7F]|\b(telugu|tollywood|t-series\s*telugu|saregama\s*telugu|aditya\s*music|lahari\s*music|mango\s*music|geetha\s*arts|mythri|allu\s*arjun|mahesh\s*babu|prabhas|jr\s*ntr|ram\s*charan|pawan\s*kalyan)\b/i,
+    re: /[\u0C00-\u0C7F]|\b(telugu|tollywood|t-series\s*telugu|saregama\s*telugu|aditya\s*music|lahari\s*music|mango\s*music|zee\s*music\s*south|tips\s*telugu|geetha\s*arts|mythri|allu\s*arjun|mahesh\s*babu|prabhas|jr\s*ntr|ram\s*charan|pawan\s*kalyan|chiranjeevi|thaman|devi\s*sri\s*prasad)\b/i,
   },
   {
     key: 'tamil',
-    re: /[\u0B80-\u0BFF]|\b(tamil|kollywood|sony\s*music\s*south|saregama\s*tamil|think\s*music|anirudh|thalapathy|dhanush|ilayaraja)\b/i,
+    re: /[\u0B80-\u0BFF]|\b(tamil|kollywood|sony\s*music\s*south|saregama\s*tamil|think\s*music|tips\s*tamil|anirudh|vijay\s*antony|thalapathy|dhanush|ilayaraja|gv\s*prakash)\b/i,
   },
   {
     key: 'malayalam',
@@ -344,7 +344,7 @@ const SERVER_REGIONAL_FILTERS: Array<{ key: string; re: RegExp }> = [
   },
   {
     key: 'bhojpuri',
-    re: /\b(bhojpuri|wave\s*music|worldwide\s*records\s*bhojpuri|team\s*films|pawan\s*singh|khesari|nirahua|ritesh\s*pandey|amrapali|akanksha\s*dubey|arkestra|chhath)\b/i,
+    re: /\b(bhojpuri|maghi|magahi|khortha|maithili|awadhi|angika|nagpuri|haryanvi|hariyanvi|wave\s*music|worldwide\s*records\s*bhojpuri|team\s*films|pawan\s*singh|khesari|nirahua|ritesh\s*pandey|amrapali|akanksha\s*dubey|arkestra|chhath|raushan\s*rohi|srishti\s*bharti|aashish\s*yadav|masoom\s*sharma|ban\s*kafila|sultanpuriya|pranjal\s*dahiya)\b/i,
   },
 ];
 
@@ -647,16 +647,84 @@ export function createApiApp() {
 
       const requestedLangSet = new Set(langsParam.split(',').map((s) => s.trim()).filter(Boolean));
       const allowAllRegions = requestedLangSet.has('all');
-      const regionFiltered = allowAllRegions
-        ? rawItems
-        : rawItems.filter((item) => {
-            const hay = `${item.title} ${item.channelTitle}`;
-            return !SERVER_REGIONAL_FILTERS.some(
-              (rule) => !requestedLangSet.has(rule.key) && rule.re.test(hay),
-            );
-          });
+      const passesRegionFilter = (item: NormalizedYouTubeItem) => {
+        if (allowAllRegions) return true;
+        const hay = `${item.title} ${item.channelTitle}`;
+        return !SERVER_REGIONAL_FILTERS.some(
+          (rule) => !requestedLangSet.has(rule.key) && rule.re.test(hay),
+        );
+      };
 
-      const candidatePool = regionFiltered.length >= 4 ? regionFiltered : rawItems;
+      const regionOfficialFiltered = rawItems.filter(
+        (item) => passesRegionFilter(item) && (item.isOfficialChannel || allowAllRegions),
+      );
+
+      let combinedPool = [...regionOfficialFiltered];
+
+      // If national IN trending is dominated by regional folk/South tracks, supplement with hourly-cached official Hindi/Pop releases
+      if (!allowAllRegions && combinedPool.length < 10) {
+        const supplementCacheKey = `yt:trending:supplement:${regionCode}:${Array.from(requestedLangSet).sort().join(',')}`;
+        let extra = getCached<NormalizedYouTubeItem[]>(supplementCacheKey);
+        if (!extra && !isYouTubeQuotaInCooldown() && getYouTubeQuotaSnapshot().usedUnits + 101 <= YT_DAILY_QUOTA_LIMIT) {
+          try {
+            const langTerms = requestedLangSet.has('punjabi') && !requestedLangSet.has('hindi')
+              ? 'Latest Punjabi Hit Songs official Speed Records'
+              : requestedLangSet.has('english') && !requestedLangSet.has('hindi')
+                ? 'Top Pop Official Music Video VEVO'
+                : 'Latest Hindi Bollywood New Song T-Series Zee Music Sony Music';
+            const supSearchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+            supSearchUrl.searchParams.set('part', 'snippet');
+            supSearchUrl.searchParams.set('type', 'video');
+            supSearchUrl.searchParams.set('videoCategoryId', '10');
+            supSearchUrl.searchParams.set('regionCode', regionCode);
+            supSearchUrl.searchParams.set('maxResults', '18');
+            supSearchUrl.searchParams.set('q', langTerms);
+            supSearchUrl.searchParams.set('key', apiKey);
+
+            const supRes = await fetch(supSearchUrl.toString(), { signal: AbortSignal.timeout(8_000) });
+            addYouTubeQuotaUnits(100);
+            if (supRes.ok) {
+              const supData = (await supRes.json()) as { items?: YouTubeApiVideoRecord[] };
+              const supIds = (supData.items || [])
+                .map((it) => (typeof it.id === 'string' ? it.id : it.id?.videoId || ''))
+                .filter((id) => VIDEO_ID_RE.test(id));
+              if (supIds.length > 0) {
+                const detUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+                detUrl.searchParams.set('part', 'snippet,contentDetails,statistics,status');
+                detUrl.searchParams.set('id', supIds.join(','));
+                detUrl.searchParams.set('key', apiKey);
+                const detRes = await fetch(detUrl.toString(), { signal: AbortSignal.timeout(8_000) });
+                addYouTubeQuotaUnits(1);
+                if (detRes.ok) {
+                  const detJson = (await detRes.json()) as { items?: YouTubeApiVideoRecord[] };
+                  extra = (detJson.items || [])
+                    .map((it) => normalizeYouTubeRecord(it, regionCode))
+                    .filter((it): it is NormalizedYouTubeItem => Boolean(it && !it.isShort && it.isOfficialChannel && passesRegionFilter(it)));
+                  setCached(supplementCacheKey, extra, 60 * 60_000);
+                }
+              }
+            }
+          } catch {
+            // Non-fatal fallback
+          }
+        }
+        if (extra && extra.length > 0) {
+          const seenIds = new Set(combinedPool.map((it) => it.videoId));
+          for (const it of extra) {
+            if (!seenIds.has(it.videoId)) {
+              seenIds.add(it.videoId);
+              combinedPool.push(it);
+            }
+          }
+        }
+      }
+
+      const candidatePool =
+        combinedPool.length >= 4
+          ? combinedPool
+          : rawItems.filter(passesRegionFilter).length >= 4
+            ? rawItems.filter(passesRegionFilter)
+            : rawItems;
       const items = [...candidatePool]
         .sort((a, b) => scoreOfficialMusicItem(b, '', era) - scoreOfficialMusicItem(a, '', era))
         .slice(0, maxResults);

@@ -639,12 +639,12 @@ const REGIONAL_LANGUAGE_RULES: Array<{
   {
     langKey: 'telugu',
     pattern:
-      /[\u0C00-\u0C7F]|\b(telugu|tollywood|t-series\s*telugu|saregama\s*telugu|aditya\s*music|lahari\s*music|mango\s*music|geetha\s*arts|mythri|allu\s*arjun|mahesh\s*babu|prabhas|jr\s*ntr|ram\s*charan|pawan\s*kalyan)\b/i,
+      /[\u0C00-\u0C7F]|\b(telugu|tollywood|t-series\s*telugu|saregama\s*telugu|aditya\s*music|lahari\s*music|mango\s*music|zee\s*music\s*south|tips\s*telugu|geetha\s*arts|mythri|allu\s*arjun|mahesh\s*babu|prabhas|jr\s*ntr|ram\s*charan|pawan\s*kalyan|chiranjeevi|thaman|devi\s*sri\s*prasad)\b/i,
   },
   {
     langKey: 'tamil',
     pattern:
-      /[\u0B80-\u0BFF]|\b(tamil|kollywood|sony\s*music\s*south|saregama\s*tamil|think\s*music|anirudh|vijay\s*antony|thalapathy|dhanush|ilayaraja)\b/i,
+      /[\u0B80-\u0BFF]|\b(tamil|kollywood|sony\s*music\s*south|saregama\s*tamil|think\s*music|tips\s*tamil|anirudh|vijay\s*antony|thalapathy|dhanush|ilayaraja|gv\s*prakash)\b/i,
   },
   {
     langKey: 'malayalam',
@@ -659,7 +659,7 @@ const REGIONAL_LANGUAGE_RULES: Array<{
   {
     langKey: 'bhojpuri',
     pattern:
-      /\b(bhojpuri|wave\s*music|worldwide\s*records\s*bhojpuri|team\s*films|pawan\s*singh|khesari|nirahua|ritesh\s*pandey|amrapali|akanksha\s*dubey|arkestra|chhath)\b/i,
+      /\b(bhojpuri|maghi|magahi|khortha|maithili|awadhi|angika|nagpuri|haryanvi|hariyanvi|wave\s*music|worldwide\s*records\s*bhojpuri|team\s*films|pawan\s*singh|khesari|nirahua|ritesh\s*pandey|amrapali|akanksha\s*dubey|arkestra|chhath|raushan\s*rohi|srishti\s*bharti|aashish\s*yadav|masoom\s*sharma|ban\s*kafila|sultanpuriya|pranjal\s*dahiya)\b/i,
   },
   {
     langKey: 'bengali',

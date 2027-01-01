@@ -104,9 +104,11 @@ export const HomeBentoScreen: React.FC = () => {
       .then((data: YouTubePageResponse | null) => {
         if (!active || !data || !Array.isArray(data.items)) return;
         const nonShorts = data.items.filter((item) => !item.isShort);
-        const famous = nonShorts.filter(
-          (item) => item.isOfficialChannel || item.viewCount >= 500_000,
-        );
+        const verifiedOfficial = nonShorts.filter((item) => item.isOfficialChannel);
+        const famous =
+          verifiedOfficial.length >= 4
+            ? verifiedOfficial
+            : nonShorts.filter((item) => item.isOfficialChannel || item.viewCount >= 500_000);
         const officialVideos = famous.length >= 4 ? famous : nonShorts;
         homeEraFeedCache.set(cacheKey, { items: officialVideos, storedAt: Date.now() });
         setHomeVideos(officialVideos);
