@@ -8,7 +8,7 @@ import {
   toggleLikeYouTubeVideo,
   type UserActivityState,
 } from '../utils/recommendations';
-import { ArtworkImg, Icon } from './SharedUI';
+import { ArtworkImg, Icon, openAddToMediaPlaylist } from './SharedUI';
 
 const HIDE_DOCKED_ROUTES = new Set([
   'splash',
@@ -322,6 +322,14 @@ export const YouTubePlayerHost: React.FC = () => {
                   <span>
                     {userActivity.likedVideoIds.includes(currentVideo.videoId) ? 'Liked' : 'Like'}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAddToMediaPlaylist(currentVideo)}
+                  className="h-9 px-3.5 rounded-full bg-dark-surface-container border border-dark-primary/40 text-label-sm text-dark-primary inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="playlist_add" className="text-[17px]" />
+                  <span>Playlist</span>
                 </button>
                 <button
                   type="button"

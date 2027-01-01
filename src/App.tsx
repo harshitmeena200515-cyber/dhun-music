@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { MoreOptionsSheet, ToastBanner } from './components/SharedUI';
+import { AddToMediaPlaylistSheet, MoreOptionsSheet, ToastBanner } from './components/SharedUI';
 import { YouTubePlayerHost } from './components/YouTubePlayerHost';
 import { DhunProvider, useDhun } from './context/DhunContext';
 import { YouTubePlayerProvider } from './context/YouTubePlayerContext';
@@ -137,6 +137,7 @@ const DhunRouter: React.FC = () => {
         {renderScreen()}
         <YouTubePlayerHost />
         <MoreOptionsSheet />
+        <AddToMediaPlaylistSheet />
         <ToastBanner />
       </div>
     </div>

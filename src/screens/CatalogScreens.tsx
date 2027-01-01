@@ -1,13 +1,30 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArtworkImg,
   Icon,
   MiniPlayerAndNav,
+  openAddToMediaPlaylist,
   ScreenHeader,
   SwitchControl,
 } from '../components/SharedUI';
 import { useDhun } from '../context/DhunContext';
+import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { ALBUMS, ARTISTS, formatTime } from '../data/catalog';
+import {
+  buildSuggestedPublicPlaylists,
+  deleteUserMediaPlaylist,
+  getUserActivityState,
+  getUserMediaPlaylists,
+  isLikedProfilePublic,
+  LIKED_MEDIA_PLAYLIST_ID,
+  removeTrackFromMediaPlaylist,
+  setLikedProfilePublic,
+  toggleLikeYouTubeVideo,
+  toggleMediaPlaylistPublic,
+  youtubeItemFromHistoryEntry,
+  type UserActivityState,
+  type UserMediaPlaylist,
+} from '../utils/recommendations';
 
 export const AlbumDetailsScreen: React.FC = () => {
   const {
@@ -516,7 +533,235 @@ export const PlaylistDetailsScreen: React.FC = () => {
     toggleSavePlaylist,
     removeTrackFromPlaylist,
     openMoreOptions,
+    navigate,
+    showToast,
   } = useDhun();
+  const ytPlayer = useYouTubePlayer();
+  const [mediaPlaylists, setMediaPlaylists] = useState<UserMediaPlaylist[]>(getUserMediaPlaylists);
+  const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
+  const [likedPublic, setLikedPublic] = useState<boolean>(isLikedProfilePublic);
+
+  useEffect(() => {
+    const refresh = () => {
+      setMediaPlaylists(getUserMediaPlaylists());
+      setUserActivity(getUserActivityState());
+      setLikedPublic(isLikedProfilePublic());
+    };
+    window.addEventListener('dhun:media-playlists-updated', refresh);
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    return () => {
+      window.removeEventListener('dhun:media-playlists-updated', refresh);
+      window.removeEventListener('dhun:yt-history-updated', refresh);
+    };
+  }, []);
+
+  const mediaPlaylistId = route.params?.mediaPlaylistId;
+  if (mediaPlaylistId) {
+    const communityList = buildSuggestedPublicPlaylists(state.profile.name, []);
+    const activeMediaPl: UserMediaPlaylist | undefined =
+      mediaPlaylistId === LIKED_MEDIA_PLAYLIST_ID
+        ? {
+            id: LIKED_MEDIA_PLAYLIST_ID,
+            name: `${state.profile.name || 'My'} Liked Hits`,
+            ownerName: state.profile.name || 'You',
+            isPublic: likedPublic,
+            createdAt: 0,
+            updatedAt: 0,
+            tracks: userActivity.likedVideos,
+          }
+        : mediaPlaylists.find((p) => p.id === mediaPlaylistId) ||
+          communityList.find((p) => p.id === mediaPlaylistId);
+
+    if (activeMediaPl) {
+      const ytItems = activeMediaPl.tracks.map(youtubeItemFromHistoryEntry);
+      const isUserOwned = !activeMediaPl.isCommunityCurated;
+      const coverArtwork = ytItems[0]?.thumbnail || '/dhun-logo.png';
+
+      const handlePlayMediaMix = (shuffle: boolean) => {
+        if (ytItems.length === 0) {
+          if (activeMediaPl.discoveryQuery) {
+            navigate('live-media', { mediaSource: 'youtube', initialQuery: activeMediaPl.discoveryQuery });
+          } else {
+            navigate('search');
+          }
+          return;
+        }
+        const ordered = shuffle
+          ? [...ytItems].sort(() => Math.random() - 0.5)
+          : ytItems;
+        ytPlayer.playVideo(ordered[0], ordered);
+      };
+
+      return (
+        <div className="min-h-screen bg-dark-surface pb-44">
+          <ScreenHeader
+            title="Playlist"
+            backFallback="library"
+            rightSlot={
+              isUserOwned && activeMediaPl.id !== LIKED_MEDIA_PLAYLIST_ID ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteUserMediaPlaylist(activeMediaPl.id);
+                    showToast(`Deleted "${activeMediaPl.name}"`);
+                    navigate('library');
+                  }}
+                  aria-label="Delete playlist"
+                  className="w-11 h-11 rounded-full bg-dark-surface-container flex items-center justify-center text-dark-error cursor-pointer"
+                >
+                  <Icon name="delete_outline" className="text-[20px]" />
+                </button>
+              ) : undefined
+            }
+          />
+
+          <main className="px-5 pt-2 space-y-6">
+            <div className="flex flex-col items-center text-center">
+              <ArtworkImg
+                src={coverArtwork}
+                alt={activeMediaPl.name}
+                className="w-52 h-52 rounded-3xl shadow-2xl border border-dark-outline-variant/50"
+              />
+              <span className="mt-4 font-mono text-mono-sm uppercase tracking-widest text-dark-secondary">
+                {activeMediaPl.isPublic ? 'Public Playlist' : 'Private Playlist'} · {ytItems.length} songs
+              </span>
+              <h2 className="mt-1 font-headline text-display-lg-mobile text-dark-on-surface">
+                {activeMediaPl.name}
+              </h2>
+              <p className="mt-1 text-body-md text-dark-on-surface-variant">
+                By {activeMediaPl.ownerName}
+              </p>
+
+              {isUserOwned && (
+                <div className="mt-3 inline-flex items-center gap-3 px-4 py-2 rounded-full bg-dark-surface-container border border-dark-outline-variant/40">
+                  <span className="text-body-sm text-dark-on-surface-variant">
+                    {activeMediaPl.isPublic ? 'Visible in Community Suggestions' : 'Private (Only you)'}
+                  </span>
+                  <SwitchControl
+                    checked={activeMediaPl.isPublic}
+                    onChange={() => {
+                      if (activeMediaPl.id === LIKED_MEDIA_PLAYLIST_ID) {
+                        const nextPub = setLikedProfilePublic(!likedPublic);
+                        setLikedPublic(nextPub);
+                        showToast(nextPub ? 'Liked Profile is now Public' : 'Liked Profile set to Private');
+                      } else {
+                        setMediaPlaylists(toggleMediaPlaylistPublic(activeMediaPl.id));
+                        showToast(!activeMediaPl.isPublic ? 'Playlist is now Public' : 'Playlist set to Private');
+                      }
+                    }}
+                    label="Toggle playlist visibility"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => handlePlayMediaMix(false)}
+                className="h-12 px-7 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold flex items-center gap-2 cursor-pointer"
+              >
+                <Icon name="play_arrow" filled className="text-[22px]" />
+                <span>{ytItems.length > 0 ? 'Play Mix' : 'Explore Mix'}</span>
+              </button>
+              {ytItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handlePlayMediaMix(true)}
+                  className="h-12 px-5 rounded-full bg-dark-surface-container border border-dark-outline-variant/50 text-dark-on-surface text-label-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Icon name="shuffle" className="text-[19px]" />
+                  <span>Shuffle</span>
+                </button>
+              )}
+            </div>
+
+            <section className="space-y-2">
+              {ytItems.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-dark-surface-container text-center space-y-3">
+                  <p className="text-body-md text-dark-on-surface-variant">
+                    No songs saved here yet. Tap the playlist icon on any song to add it here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      activeMediaPl.discoveryQuery
+                        ? navigate('live-media', { mediaSource: 'youtube', initialQuery: activeMediaPl.discoveryQuery })
+                        : navigate('search')
+                    }
+                    className="h-10 px-5 rounded-full bg-dark-primary text-dark-on-primary text-label-md font-semibold cursor-pointer"
+                  >
+                    Find Songs
+                  </button>
+                </div>
+              ) : (
+                ytItems.map((item) => {
+                  const isCurrent =
+                    ytPlayer.activeSource === 'youtube' && ytPlayer.currentVideo?.videoId === item.videoId;
+                  return (
+                    <div
+                      key={item.videoId}
+                      className={`flex items-center gap-3 p-2.5 rounded-2xl border ${
+                        isCurrent
+                          ? 'bg-dark-primary/15 border-dark-primary/60'
+                          : 'bg-dark-surface-container/70 border-transparent'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => ytPlayer.playVideo(item, ytItems)}
+                        className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <ArtworkImg
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="w-12 h-12 rounded-xl shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-title-md text-dark-on-surface truncate">{item.title}</p>
+                          <p className="text-body-sm text-dark-on-surface-variant truncate">
+                            {item.channelTitle}
+                            {item.durationSec > 0 ? ` · ${formatTime(item.durationSec)}` : ''}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAddToMediaPlaylist(item)}
+                        aria-label={`Add ${item.title} to another playlist`}
+                        className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary cursor-pointer"
+                      >
+                        <Icon name="playlist_add" className="text-[19px]" />
+                      </button>
+                      {isUserOwned && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeMediaPl.id === LIKED_MEDIA_PLAYLIST_ID) {
+                              toggleLikeYouTubeVideo(item);
+                            } else {
+                              setMediaPlaylists(removeTrackFromMediaPlaylist(activeMediaPl.id, item.videoId));
+                            }
+                            showToast(`Removed ${item.title}`);
+                          }}
+                          aria-label={`Remove ${item.title}`}
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-error cursor-pointer"
+                        >
+                          <Icon name="remove_circle_outline" className="text-[19px]" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </section>
+          </main>
+
+          <MiniPlayerAndNav activeTab="library" />
+        </div>
+      );
+    }
+  }
 
   const playlist =
     allPlaylists.find((p) => p.id === route.params?.playlistId) || allPlaylists[0];
@@ -645,11 +890,32 @@ export const LikedSongsScreen: React.FC = () => {
     toggleLikeTrack,
     toggleDownloadTrack,
     openMoreOptions,
+    showToast,
   } = useDhun();
+  const ytPlayer = useYouTubePlayer();
+  const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
+  const [likedPublic, setLikedPublic] = useState<boolean>(isLikedProfilePublic);
+
+  useEffect(() => {
+    const refresh = () => {
+      setUserActivity(getUserActivityState());
+      setLikedPublic(isLikedProfilePublic());
+    };
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    window.addEventListener('dhun:media-playlists-updated', refresh);
+    return () => {
+      window.removeEventListener('dhun:yt-history-updated', refresh);
+      window.removeEventListener('dhun:media-playlists-updated', refresh);
+    };
+  }, []);
+
+  const liveLikedItems = userActivity.likedVideos.map(youtubeItemFromHistoryEntry);
 
   const likedTracks = state.likedTrackIds
     .map((id) => getTrackById(id))
     .filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+  const totalLikedCount = liveLikedItems.length + likedTracks.length;
 
   const allDownloaded =
     likedTracks.length > 0 &&
@@ -668,39 +934,134 @@ export const LikedSongsScreen: React.FC = () => {
       <ScreenHeader title="Liked Songs" backFallback="library" />
 
       <main className="px-5 pt-2 space-y-5">
-        <div className="p-5 rounded-3xl bg-gradient-to-br from-dark-secondary-container/70 via-dark-surface-container to-dark-surface-container border border-dark-secondary/35 flex items-center justify-between gap-3">
-          <div>
-            <p className="font-mono text-mono-sm uppercase tracking-wider text-dark-secondary">
-              Saved Favorites
-            </p>
-            <h2 className="font-headline text-headline-lg-mobile text-dark-on-surface mt-1">
-              {likedTracks.length} Songs
-            </h2>
+        <div className="p-5 rounded-3xl bg-gradient-to-br from-dark-secondary-container/70 via-dark-surface-container to-dark-surface-container border border-dark-secondary/35 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="font-mono text-mono-sm uppercase tracking-wider text-dark-secondary">
+                {state.profile.name || 'My'} Liked Collection
+              </p>
+              <h2 className="font-headline text-headline-lg-mobile text-dark-on-surface mt-1">
+                {totalLikedCount} Songs
+              </h2>
+              {likedTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleAllOffline}
+                  className="mt-1.5 inline-flex items-center gap-1.5 text-label-sm text-dark-primary cursor-pointer"
+                >
+                  <Icon
+                    name={allDownloaded ? 'download_done' : 'download'}
+                    className="text-[16px]"
+                  />
+                  <span>{allDownloaded ? 'Saved offline' : 'Download all offline'}</span>
+                </button>
+              )}
+            </div>
             <button
               type="button"
-              onClick={handleToggleAllOffline}
-              className="mt-2 inline-flex items-center gap-1.5 text-label-sm text-dark-primary cursor-pointer"
+              onClick={() => {
+                if (liveLikedItems.length > 0) {
+                  const shuffled = [...liveLikedItems].sort(() => Math.random() - 0.5);
+                  ytPlayer.playVideo(shuffled[0], shuffled);
+                } else {
+                  playQueue(likedTracks.map((t) => t.id), true);
+                }
+              }}
+              disabled={totalLikedCount === 0}
+              className="h-12 px-5 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
             >
-              <Icon
-                name={allDownloaded ? 'download_done' : 'download'}
-                className="text-[16px]"
-              />
-              <span>{allDownloaded ? 'Saved offline' : 'Download all offline'}</span>
+              <Icon name="shuffle" className="text-[19px]" />
+              <span>Shuffle</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => playQueue(likedTracks.map((t) => t.id), true)}
-            disabled={likedTracks.length === 0}
-            className="h-12 px-5 rounded-full bg-dark-primary text-dark-on-primary text-label-lg font-semibold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-          >
-            <Icon name="shuffle" className="text-[19px]" />
-            <span>Shuffle</span>
-          </button>
+
+          <div className="pt-2 border-t border-dark-outline-variant/30 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-label-md text-dark-on-surface">Public Liked Profile</p>
+              <p className="text-body-sm text-dark-on-surface-variant">
+                Show your Liked playlist in bottom community suggestions
+              </p>
+            </div>
+            <SwitchControl
+              checked={likedPublic}
+              onChange={() => {
+                const nextPub = setLikedProfilePublic(!likedPublic);
+                setLikedPublic(nextPub);
+                showToast(nextPub ? 'Liked Profile is now Public' : 'Liked Profile set to Private');
+              }}
+              label="Share liked playlist publicly"
+            />
+          </div>
         </div>
 
+        {/* Live Liked Songs */}
+        {liveLikedItems.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="font-headline text-title-lg text-dark-on-surface">
+              Liked Online Songs ({liveLikedItems.length})
+            </h3>
+            {liveLikedItems.map((item) => {
+              const isCurrent =
+                ytPlayer.activeSource === 'youtube' && ytPlayer.currentVideo?.videoId === item.videoId;
+              return (
+                <div
+                  key={`liked-yt-${item.videoId}`}
+                  className={`flex items-center gap-3 p-2.5 rounded-2xl border ${
+                    isCurrent
+                      ? 'bg-dark-primary/15 border-dark-primary/60'
+                      : 'bg-dark-surface-container/70 border-transparent'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => ytPlayer.playVideo(item, liveLikedItems)}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <ArtworkImg
+                      src={item.thumbnail}
+                      alt={item.title}
+                      className="w-12 h-12 rounded-xl shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-title-md text-dark-on-surface truncate">{item.title}</p>
+                      <p className="text-body-sm text-dark-on-surface-variant truncate">
+                        {item.channelTitle}
+                        {item.durationSec > 0 ? ` · ${formatTime(item.durationSec)}` : ''}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAddToMediaPlaylist(item)}
+                    aria-label={`Add ${item.title} to playlist`}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary cursor-pointer"
+                  >
+                    <Icon name="playlist_add" className="text-[19px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleLikeYouTubeVideo(item);
+                      showToast('Removed from Liked Songs');
+                    }}
+                    aria-label={`Unlike ${item.title}`}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-dark-secondary cursor-pointer"
+                  >
+                    <Icon name="favorite" filled className="text-[20px]" />
+                  </button>
+                </div>
+              );
+            })}
+          </section>
+        )}
+
         <section className="space-y-2">
-          {likedTracks.length === 0 ? (
+          {likedTracks.length > 0 && (
+            <h3 className="font-headline text-title-lg text-dark-on-surface">
+              Saved Library Tracks ({likedTracks.length})
+            </h3>
+          )}
+          {totalLikedCount === 0 ? (
             <div className="p-6 rounded-2xl bg-dark-surface-container text-center text-body-md text-dark-on-surface-variant">
               Tap the heart icon on any track to keep it in your Liked Songs.
             </div>

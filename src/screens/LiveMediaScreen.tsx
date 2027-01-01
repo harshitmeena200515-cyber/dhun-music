@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArtworkImg, Icon, MiniPlayerAndNav, ScreenHeader } from '../components/SharedUI';
+import { ArtworkImg, Icon, MiniPlayerAndNav, openAddToMediaPlaylist, ScreenHeader } from '../components/SharedUI';
 import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { formatTime } from '../data/catalog';
@@ -10,17 +10,20 @@ import type {
   YouTubePageResponse,
 } from '../types';
 import {
+  buildEraQueryForLanguages,
   buildPersonalizedQueries,
   getUserActivityState,
   getYouTubeListeningHistory,
   markYouTubeNotInterested,
   MOOD_DISCOVERY_PRESETS,
+  MUSIC_ERA_OPTIONS,
   MUSIC_LANGUAGE_CATALOG,
   OFFICIAL_MUSIC_CHANNELS,
   rankYouTubeItemsByTaste,
   recordSearchIntent,
   resolveActiveLanguages,
   toggleLikeYouTubeVideo,
+  type MusicEraFilter,
   type UserActivityState,
   type YouTubeHistoryEntry,
 } from '../utils/recommendations';
@@ -112,6 +115,8 @@ export const LiveMediaScreen: React.FC = () => {
     route.params?.mediaSource !== 'instagram' ? route.params?.initialQuery || '' : '',
   );
   const [ytFilter, setYtFilter] = useState<'famous' | 'all' | 'videos' | 'shorts'>('famous');
+  const [era, setEra] = useState<MusicEraFilter>(route.params?.mediaEra || 'latest');
+  const [hidePlayed, setHidePlayed] = useState<boolean>(true);
   const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
 
@@ -204,11 +209,16 @@ export const LiveMediaScreen: React.FC = () => {
       regionCode: string,
       pageToken: string | null = null,
       bypassCache = false,
+      eraFilter: MusicEraFilter = era,
     ) => {
       const trimmed = queryStr.trim();
-      const isSearch = trimmed.length >= 2;
+      const usesEraSearch = trimmed.length < 2 && eraFilter !== 'latest';
+      const effectiveQuery = usesEraSearch
+        ? buildEraQueryForLanguages(eraFilter, state.app.musicLanguages)
+        : trimmed;
+      const isSearch = effectiveQuery.length >= 2;
       const isLoadMore = Boolean(pageToken);
-      const cacheKey = `${isSearch ? `s:${trimmed.toLowerCase()}` : 't'}:${regionCode}`;
+      const cacheKey = `${isSearch ? `s:${effectiveQuery.toLowerCase()}` : `t:${langQueryParam}`}:${eraFilter}:${regionCode}`;
 
       // Use client cache for initial page unless explicitly refreshed
       if (!isLoadMore && !bypassCache) {
@@ -234,9 +244,11 @@ export const LiveMediaScreen: React.FC = () => {
       try {
         const params = new URLSearchParams({
           region: regionCode,
-          maxResults: isSearch ? '12' : '16',
+          maxResults: isSearch ? '16' : '25',
+          era: eraFilter,
+          langs: langQueryParam || 'hindi,english,punjabi',
         });
-        if (isSearch) params.set('q', trimmed);
+        if (isSearch) params.set('q', effectiveQuery);
         if (pageToken) params.set('pageToken', pageToken);
 
         const endpoint = isSearch
@@ -290,7 +302,7 @@ export const LiveMediaScreen: React.FC = () => {
         setYtLoadingMore(false);
       }
     },
-    [],
+    [era, langQueryParam, state.app.musicLanguages],
   );
 
   const loadInstagram = useCallback(
@@ -348,13 +360,14 @@ export const LiveMediaScreen: React.FC = () => {
       });
       return;
     }
-    void loadYouTubePage(ytActiveQuery, region, null, false);
+    void loadYouTubePage(ytActiveQuery, region, null, false, era);
   }, [
     status?.youtube.configured,
     status?.youtube.quota.exhausted,
     sourceTab,
     ytActiveQuery,
     region,
+    era,
     loadYouTubePage,
   ]);
 
@@ -378,16 +391,25 @@ export const LiveMediaScreen: React.FC = () => {
       byType = ytItems.filter((item) => item.isShort);
     }
 
-    // Re-rank with Instagram-style multi-stage scoring (activity, moods, official quality, diversity)
+    // Re-rank with Instagram-style multi-stage scoring (activity, moods, regional cleanliness, era)
+    const isManualSearch = ytActiveQuery.trim().length >= 2;
     return rankYouTubeItemsByTaste(
       byType,
       ytHistory,
       state.app.musicLanguages,
       state.privacy.tastePersonalization,
+      {
+        excludePlayed: !isManualSearch && hidePlayed,
+        filterUnrequestedRegions: !isManualSearch,
+        era,
+      },
     );
   }, [
     ytItems,
     ytFilter,
+    ytActiveQuery,
+    hidePlayed,
+    era,
     ytHistory,
     state.app.musicLanguages,
     state.privacy.tastePersonalization,
@@ -712,27 +734,60 @@ export const LiveMediaScreen: React.FC = () => {
               </section>
             ) : (
               <>
-                {/* Type Filter */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    {(
-                      [
-                        { id: 'famous', label: 'Famous Channels' },
-                        { id: 'videos', label: 'All Videos' },
-                        { id: 'all', label: 'All' },
-                      ] as const
-                    ).map((f) => (
+                {/* Type & Era Filters */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'famous', label: 'Famous Channels' },
+                          { id: 'videos', label: 'All Videos' },
+                          { id: 'all', label: 'All' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setYtFilter(f.id)}
+                          className={`h-8 px-2.5 rounded-lg text-label-sm transition cursor-pointer ${
+                            ytFilter === f.id
+                              ? 'bg-dark-surface-container-highest text-dark-on-surface'
+                              : 'text-dark-on-surface-variant hover:text-dark-on-surface'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {!ytActiveQuery.trim() && (
                       <button
-                        key={f.id}
                         type="button"
-                        onClick={() => setYtFilter(f.id)}
-                        className={`h-8 px-2.5 rounded-lg text-label-sm transition cursor-pointer ${
-                          ytFilter === f.id
-                            ? 'bg-dark-surface-container-highest text-dark-on-surface'
-                            : 'text-dark-on-surface-variant hover:text-dark-on-surface'
+                        onClick={() => setHidePlayed((v) => !v)}
+                        className={`h-8 px-2.5 rounded-lg border text-label-sm transition cursor-pointer ${
+                          hidePlayed
+                            ? 'bg-dark-primary/15 border-dark-primary/40 text-dark-primary'
+                            : 'bg-dark-surface-container border-dark-outline-variant/40 text-dark-on-surface-variant'
                         }`}
                       >
-                        {f.label}
+                        {hidePlayed ? 'Fresh Only' : 'Show Played'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {MUSIC_ERA_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setEra(opt.id)}
+                        className={`h-8 px-3 rounded-full border text-label-sm shrink-0 transition cursor-pointer ${
+                          era === opt.id
+                            ? 'bg-dark-secondary text-dark-on-secondary border-dark-secondary font-semibold'
+                            : 'bg-dark-surface-container border-dark-outline-variant/40 text-dark-on-surface-variant hover:text-dark-on-surface'
+                        }`}
+                      >
+                        {opt.label}
                       </button>
                     ))}
                   </div>
@@ -948,6 +1003,14 @@ export const LiveMediaScreen: React.FC = () => {
                                         : ''
                                     }`}
                                   />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openAddToMediaPlaylist(item)}
+                                  aria-label="Add to playlist"
+                                  className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary cursor-pointer"
+                                >
+                                  <Icon name="playlist_add" className="text-[19px]" />
                                 </button>
                                 <button
                                   type="button"

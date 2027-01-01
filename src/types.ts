@@ -38,9 +38,11 @@ export interface RouteParams {
   albumId?: string;
   artistId?: string;
   playlistId?: string;
+  mediaPlaylistId?: string;
   category?: string;
   mediaSource?: 'youtube' | 'instagram';
   initialQuery?: string;
+  mediaEra?: 'latest' | '2021-2024' | 'classic-2021';
 }
 
 export interface YouTubeMusicItem {

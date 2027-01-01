@@ -1,100 +1,105 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArtworkImg, Icon, MiniPlayerAndNav } from '../components/SharedUI';
+import { ArtworkImg, Icon, MiniPlayerAndNav, openAddToMediaPlaylist, SwitchControl } from '../components/SharedUI';
 import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
 import { ALBUMS, ARTISTS, formatTime, getInitials } from '../data/catalog';
 import type { MediaApiStatus, YouTubeMusicItem, YouTubePageResponse } from '../types';
 import {
+  buildEraQueryForLanguages,
   buildPersonalizedQueries,
-  getRecommendedTracks,
+  buildSuggestedPublicPlaylists,
+  createUserMediaPlaylist,
   getUserActivityState,
+  getUserMediaPlaylists,
   getYouTubeListeningHistory,
+  isLikedProfilePublic,
+  LIKED_MEDIA_PLAYLIST_ID,
   markYouTubeNotInterested,
   MOOD_DISCOVERY_PRESETS,
+  MUSIC_ERA_OPTIONS,
   OFFICIAL_MUSIC_CHANNELS,
   rankYouTubeItemsByTaste,
   recordSearchIntent,
   resolveActiveLanguages,
   toggleLikeYouTubeVideo,
+  toggleMediaPlaylistPublic,
+  youtubeItemFromHistoryEntry,
+  type MusicEraFilter,
   type UserActivityState,
+  type UserMediaPlaylist,
   type YouTubeHistoryEntry,
 } from '../utils/recommendations';
 
-let homeOfficialFeedCache: { items: YouTubeMusicItem[]; storedAt: number } | null = null;
-
-const BROWSE_CATEGORIES = [
-  {
-    id: 'Indie Soul',
-    label: 'Indie Soul',
-    sub: 'Warm acoustic & ghazal',
-    icon: 'music_note',
-    tint: 'from-dark-primary/20 to-dark-surface-container',
-  },
-  {
-    id: 'Lo-Fi',
-    label: 'Lo-Fi',
-    sub: 'Monsoon rain & tape',
-    icon: 'nights_stay',
-    tint: 'from-dark-secondary/20 to-dark-surface-container',
-  },
-  {
-    id: 'Classical',
-    label: 'Classical',
-    sub: 'Raga Yaman & sitar',
-    icon: 'spatial_audio_off',
-    tint: 'from-dark-tertiary/20 to-dark-surface-container',
-  },
-  {
-    id: 'Electronic',
-    label: 'Electronic',
-    sub: 'Minimal taal & pulse',
-    icon: 'equalizer',
-    tint: 'from-dark-primary-container/25 to-dark-surface-container',
-  },
-] as const;
+const homeEraFeedCache = new Map<string, { items: YouTubeMusicItem[]; storedAt: number }>();
 
 export const HomeBentoScreen: React.FC = () => {
   const {
     state,
     allTracks,
-    allPlaylists,
     currentTrack,
     isPlaying,
     playTrack,
     navigate,
-    openMoreOptions,
     showToast,
   } = useDhun();
 
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [homeEra, setHomeEra] = useState<MusicEraFilter>('latest');
   const ytPlayer = useYouTubePlayer();
   const [ytHistory, setYtHistory] = useState<YouTubeHistoryEntry[]>(getYouTubeListeningHistory);
   const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
+  const [mediaPlaylists, setMediaPlaylists] = useState<UserMediaPlaylist[]>(getUserMediaPlaylists);
+  const [likedPublic, setLikedPublic] = useState<boolean>(isLikedProfilePublic);
+
+  const activeLanguages = useMemo(
+    () => resolveActiveLanguages(state.app.musicLanguages),
+    [state.app.musicLanguages],
+  );
+  const langKey = useMemo(
+    () => activeLanguages.map((l) => l.key).join(','),
+    [activeLanguages],
+  );
+
+  const initialCacheKey = `${langKey || 'default'}:${homeEra}`;
   const [homeVideos, setHomeVideos] = useState<YouTubeMusicItem[]>(
-    () => homeOfficialFeedCache?.items || [],
+    () => homeEraFeedCache.get(initialCacheKey)?.items || [],
   );
   const [homeVideosLoading, setHomeVideosLoading] = useState<boolean>(
-    () => !homeOfficialFeedCache,
+    () => !homeEraFeedCache.get(initialCacheKey),
   );
 
   useEffect(() => {
-    const refresh = () => {
+    const refreshActivity = () => {
       setYtHistory(getYouTubeListeningHistory());
       setUserActivity(getUserActivityState());
     };
-    window.addEventListener('dhun:yt-history-updated', refresh);
-    return () => window.removeEventListener('dhun:yt-history-updated', refresh);
+    const refreshPlaylists = () => {
+      setMediaPlaylists(getUserMediaPlaylists());
+      setLikedPublic(isLikedProfilePublic());
+    };
+    window.addEventListener('dhun:yt-history-updated', refreshActivity);
+    window.addEventListener('dhun:media-playlists-updated', refreshPlaylists);
+    return () => {
+      window.removeEventListener('dhun:yt-history-updated', refreshActivity);
+      window.removeEventListener('dhun:media-playlists-updated', refreshPlaylists);
+    };
   }, []);
 
   useEffect(() => {
-    if (homeOfficialFeedCache && Date.now() - homeOfficialFeedCache.storedAt < 5 * 60_000) {
-      setHomeVideos(homeOfficialFeedCache.items);
+    const cacheKey = `${langKey || 'default'}:${homeEra}`;
+    const cached = homeEraFeedCache.get(cacheKey);
+    if (cached && Date.now() - cached.storedAt < 5 * 60_000) {
+      setHomeVideos(cached.items);
       setHomeVideosLoading(false);
       return;
     }
     let active = true;
     setHomeVideosLoading(true);
-    void fetch('/api/media/youtube/trending?region=IN&maxResults=20')
+    const endpoint =
+      homeEra === 'latest'
+        ? `/api/media/youtube/trending?region=IN&maxResults=25&langs=${encodeURIComponent(langKey || 'hindi,english,punjabi')}`
+        : `/api/media/youtube/search?region=IN&maxResults=16&era=${homeEra}&q=${encodeURIComponent(buildEraQueryForLanguages(homeEra, state.app.musicLanguages))}`;
+
+    void fetch(endpoint)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: YouTubePageResponse | null) => {
         if (!active || !data || !Array.isArray(data.items)) return;
@@ -103,7 +108,7 @@ export const HomeBentoScreen: React.FC = () => {
           (item) => item.isOfficialChannel || item.viewCount >= 500_000,
         );
         const officialVideos = famous.length >= 4 ? famous : nonShorts;
-        homeOfficialFeedCache = { items: officialVideos, storedAt: Date.now() };
+        homeEraFeedCache.set(cacheKey, { items: officialVideos, storedAt: Date.now() });
         setHomeVideos(officialVideos);
       })
       .catch(() => {})
@@ -113,8 +118,9 @@ export const HomeBentoScreen: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [langKey, homeEra, state.app.musicLanguages]);
 
+  // Separate New Fresh Suggestions (exclude already played!) from Recently Played
   const rankedHomeVideos = useMemo(
     () =>
       rankYouTubeItemsByTaste(
@@ -122,8 +128,14 @@ export const HomeBentoScreen: React.FC = () => {
         ytHistory,
         state.app.musicLanguages,
         state.privacy.tastePersonalization,
+        { excludePlayed: true, filterUnrequestedRegions: true, era: homeEra },
       ),
-    [homeVideos, ytHistory, state.app.musicLanguages, state.privacy.tastePersonalization],
+    [homeVideos, ytHistory, state.app.musicLanguages, state.privacy.tastePersonalization, homeEra],
+  );
+
+  const publicSuggestedPlaylists = useMemo(
+    () => buildSuggestedPublicPlaylists(state.profile.name, rankedHomeVideos.length > 0 ? rankedHomeVideos : homeVideos),
+    [state.profile.name, rankedHomeVideos, homeVideos, mediaPlaylists, userActivity.likedVideos, likedPublic],
   );
 
   const recentTracks = useMemo(() => {
@@ -132,24 +144,6 @@ export const HomeBentoScreen: React.FC = () => {
       .filter((t): t is NonNullable<typeof t> => Boolean(t));
     return resolved.length >= 3 ? resolved.slice(0, 3) : allTracks.slice(0, 3);
   }, [state.recentlyPlayedIds, allTracks]);
-
-  const filteredPlaylists = useMemo(() => {
-    if (!selectedCategory) return allPlaylists;
-    const match = allPlaylists.filter((p) => p.category === selectedCategory);
-    return match.length > 0 ? match : allPlaylists;
-  }, [selectedCategory, allPlaylists]);
-
-  const trendingTracks = useMemo(() => {
-    const pool = selectedCategory
-      ? allTracks.filter((t) => t.category === selectedCategory)
-      : allTracks.filter((t) => !t.isLocalUpload);
-    return (pool.length > 0 ? pool : allTracks).slice(0, 4);
-  }, [selectedCategory, allTracks]);
-
-  const activeLanguages = useMemo(
-    () => resolveActiveLanguages(state.app.musicLanguages),
-    [state.app.musicLanguages],
-  );
 
   const personalizedChips = useMemo(
     () =>
@@ -168,29 +162,6 @@ export const HomeBentoScreen: React.FC = () => {
       state.likedTrackIds,
       state.recentlyPlayedIds,
       allTracks,
-      state.profile.moods,
-      state.privacy.tastePersonalization,
-    ],
-  );
-
-  const recommendedItems = useMemo(
-    () =>
-      getRecommendedTracks({
-        allTracks,
-        likedTrackIds: state.likedTrackIds,
-        recentlyPlayedIds: state.recentlyPlayedIds,
-        followedArtistIds: state.followedArtistIds,
-        musicLanguages: state.app.musicLanguages,
-        preferredMoods: state.profile.moods,
-        tastePersonalization: state.privacy.tastePersonalization,
-        limit: 6,
-      }),
-    [
-      allTracks,
-      state.likedTrackIds,
-      state.recentlyPlayedIds,
-      state.followedArtistIds,
-      state.app.musicLanguages,
       state.profile.moods,
       state.privacy.tastePersonalization,
     ],
@@ -285,19 +256,45 @@ export const HomeBentoScreen: React.FC = () => {
           </div>
         </section>
 
-        {/* Official Songs & Music Videos (Live YouTube Feed First) */}
+        {/* New Launches & Fresh Unplayed Suggestions — First Priority */}
         <section>
-          <div className="flex items-center justify-between mb-2.5">
-            <h2 className="font-headline text-headline-md text-dark-on-surface">
-              Official Videos &amp; Songs
-            </h2>
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <h2 className="font-headline text-headline-md text-dark-on-surface">
+                {homeEra === 'latest'
+                  ? 'New Releases & Fresh Mix'
+                  : homeEra === '2021-2024'
+                    ? '2021–2024 Hits'
+                    : '2021 & Older Classics'}
+              </h2>
+              <p className="text-body-sm text-dark-on-surface-variant">
+                Fresh {activeLanguages.map((l) => l.shortLabel).join(', ')} songs · Played hidden
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => navigate('live-media', { mediaSource: 'youtube' })}
-              className="text-label-lg text-dark-primary hover:underline cursor-pointer"
+              onClick={() => navigate('live-media', { mediaSource: 'youtube', mediaEra: homeEra === 'all' ? 'latest' : homeEra })}
+              className="text-label-lg text-dark-primary hover:underline cursor-pointer shrink-0"
             >
               See All
             </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-5 px-5 pb-3">
+            {MUSIC_ERA_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setHomeEra(opt.id)}
+                className={`h-8 px-3 rounded-full border text-label-sm shrink-0 transition cursor-pointer ${
+                  homeEra === opt.id
+                    ? 'bg-dark-primary text-dark-on-primary border-dark-primary font-semibold'
+                    : 'bg-dark-surface-container border-dark-outline-variant/45 text-dark-on-surface-variant hover:text-dark-on-surface'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           {homeVideosLoading && rankedHomeVideos.length === 0 ? (
@@ -372,12 +369,12 @@ export const HomeBentoScreen: React.FC = () => {
                         </p>
                       </div>
                     </button>
-                    <div className="px-3 pb-2 pt-1 flex items-center justify-between border-t border-dark-outline-variant/20">
+                    <div className="px-2.5 pb-2 pt-1 flex items-center justify-between border-t border-dark-outline-variant/20 gap-1">
                       <button
                         type="button"
                         onClick={() => {
                           const liked = toggleLikeYouTubeVideo(item);
-                          showToast(liked ? 'Liked · Feed personalized' : 'Removed like');
+                          showToast(liked ? 'Liked · Added to Liked Mix' : 'Removed like');
                         }}
                         className="inline-flex items-center gap-1 text-[11px] text-dark-on-surface-variant hover:text-dark-secondary cursor-pointer"
                       >
@@ -390,14 +387,22 @@ export const HomeBentoScreen: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        onClick={() => openAddToMediaPlaylist(item)}
+                        className="inline-flex items-center gap-1 text-[11px] text-dark-primary hover:underline cursor-pointer"
+                      >
+                        <Icon name="playlist_add" className="text-[15px]" />
+                        <span>Playlist</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           markYouTubeNotInterested(item);
                           showToast('Hidden · Fewer songs like this');
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-dark-on-surface-variant hover:text-dark-error cursor-pointer"
+                        aria-label={`Not interested in ${item.title}`}
+                        className="inline-flex items-center text-[11px] text-dark-on-surface-variant hover:text-dark-error cursor-pointer"
                       >
                         <Icon name="thumb_down" className="text-[14px]" />
-                        <span>Not Interested</span>
                       </button>
                     </div>
                   </div>
@@ -407,13 +412,15 @@ export const HomeBentoScreen: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={() => navigate('live-media', { mediaSource: 'youtube' })}
+              onClick={() => navigate('live-media', { mediaSource: 'youtube', mediaEra: homeEra === 'all' ? 'latest' : homeEra })}
               className="w-full p-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 text-left flex items-center justify-between cursor-pointer"
             >
               <div>
-                <p className="text-title-md text-dark-on-surface">Browse Official Music &amp; Videos</p>
+                <p className="text-title-md text-dark-on-surface">
+                  {homeVideos.length > 0 ? 'You played all trending picks!' : 'Browse Official Music & Videos'}
+                </p>
                 <p className="text-body-sm text-dark-on-surface-variant">
-                  Stream official music channels and search videos live
+                  Switch era above or open Discovery for new songs
                 </p>
               </div>
               <Icon name="arrow_forward" className="text-[20px] text-dark-primary" />
@@ -435,7 +442,7 @@ export const HomeBentoScreen: React.FC = () => {
               <div className="min-w-0">
                 <p className="text-title-md text-dark-on-surface truncate">Official Music Discovery</p>
                 <p className="text-body-sm text-dark-on-surface-variant truncate">
-                  Explore trending channels, new releases &amp; search songs
+                  Explore new releases, 2021–2024 &amp; classic eras
                 </p>
               </div>
             </div>
@@ -443,12 +450,17 @@ export const HomeBentoScreen: React.FC = () => {
           </button>
         </section>
 
-        {/* Asymmetric Recently Played Bento Mosaic */}
+        {/* Separate Already-Played History Section */}
         <section>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-headline text-headline-md text-dark-on-surface">
-              Recently Played
-            </h2>
+            <div>
+              <h2 className="font-headline text-headline-md text-dark-on-surface">
+                Recently Played
+              </h2>
+              <p className="text-body-sm text-dark-on-surface-variant">
+                Separated from fresh suggestions above
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => navigate('library')}
@@ -458,79 +470,136 @@ export const HomeBentoScreen: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-12 gap-3">
-            {/* Hero large square-tall tile */}
-            {recentTracks[0] && (
-              <div className="col-span-7 relative rounded-3xl overflow-hidden bg-dark-surface-container border border-dark-outline-variant/40 aspect-[4/4.6] group">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTrack(recentTracks[0]);
-                    navigate('now-playing');
-                  }}
-                  className="w-full h-full text-left block cursor-pointer"
-                >
-                  <ArtworkImg
-                    src={recentTracks[0].artwork}
-                    alt={recentTracks[0].title}
-                    className="w-full h-full"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-dark-surface via-dark-surface/25 to-transparent" />
-                  <div className="absolute top-3 left-3">
-                    <span className="font-mono text-mono-sm px-2 py-0.5 rounded-full bg-dark-surface/80 backdrop-blur-xs text-dark-primary">
-                      {recentTracks[0].qualityLabel}
-                    </span>
-                  </div>
-                  <div className="absolute bottom-3 left-3 right-3">
-                    <p className="font-headline text-title-lg text-dark-on-surface leading-snug truncate">
-                      {recentTracks[0].title}
-                    </p>
-                    <p className="text-body-sm text-dark-on-surface-variant truncate">
-                      {recentTracks[0].artistName}
-                    </p>
-                  </div>
-                </button>
-              </div>
-            )}
-
-            {/* Right stacked 2 cards */}
-            <div className="col-span-5 flex flex-col gap-3">
-              {recentTracks.slice(1, 3).map((track) => {
-                const active = currentTrack.id === track.id && isPlaying;
+          {ytHistory.length > 0 ? (
+            <div className="flex gap-2.5 overflow-x-auto no-scrollbar -mx-5 px-5">
+              {ytHistory.slice(0, 8).map((entry) => {
+                const ytItem = youtubeItemFromHistoryEntry(entry);
+                const queueItems = ytHistory.slice(0, 8).map(youtubeItemFromHistoryEntry);
+                const isLiked = userActivity.likedVideoIds.includes(entry.videoId);
                 return (
-                  <button
-                    key={track.id}
-                    type="button"
-                    onClick={() => playTrack(track)}
-                    className="relative flex-1 rounded-2xl overflow-hidden bg-dark-surface-container border border-dark-outline-variant/40 text-left cursor-pointer"
+                  <div
+                    key={entry.videoId}
+                    className="w-48 shrink-0 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 overflow-hidden"
                   >
-                    <ArtworkImg
-                      src={track.artwork}
-                      alt={track.title}
-                      className="w-full h-full"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-dark-surface/90 via-dark-surface/25 to-transparent" />
-                    {active && (
-                      <span className="absolute top-2 right-2 w-7 h-7 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center">
-                        <Icon name="graphic_eq" className="text-[16px]" />
-                      </span>
-                    )}
-                    <div className="absolute bottom-2.5 left-2.5 right-2.5">
-                      <p className="text-label-lg text-dark-on-surface truncate">
-                        {track.title}
-                      </p>
-                      <p className="text-body-sm text-dark-on-surface-variant truncate">
-                        {track.artistName}
-                      </p>
+                    <button
+                      type="button"
+                      onClick={() => ytPlayer.playVideo(ytItem, queueItems)}
+                      className="w-full flex items-center gap-2.5 p-2 text-left hover:bg-dark-surface-container-high transition cursor-pointer"
+                    >
+                      <ArtworkImg
+                        src={entry.thumbnail}
+                        alt={entry.title}
+                        className="w-11 h-11 rounded-xl shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-label-md text-dark-on-surface truncate">{entry.title}</p>
+                        <p className="text-body-sm text-dark-on-surface-variant truncate">
+                          {entry.channelTitle}
+                        </p>
+                      </div>
+                    </button>
+                    <div className="px-2.5 py-1.5 border-t border-dark-outline-variant/20 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nowLiked = toggleLikeYouTubeVideo(ytItem);
+                          showToast(nowLiked ? 'Liked' : 'Removed like');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-dark-on-surface-variant hover:text-dark-secondary cursor-pointer"
+                      >
+                        <Icon
+                          name="favorite"
+                          filled={isLiked}
+                          className={`text-[14px] ${isLiked ? 'text-dark-secondary' : ''}`}
+                        />
+                        <span>{isLiked ? 'Liked' : 'Like'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAddToMediaPlaylist(ytItem)}
+                        className="inline-flex items-center gap-1 text-[11px] text-dark-primary hover:underline cursor-pointer"
+                      >
+                        <Icon name="playlist_add" className="text-[14px]" />
+                        <span>Playlist</span>
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
-          </div>
+          ) : (
+            <div className="grid grid-cols-12 gap-3">
+              {recentTracks[0] && (
+                <div className="col-span-7 relative rounded-3xl overflow-hidden bg-dark-surface-container border border-dark-outline-variant/40 aspect-[4/4.6] group">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTrack(recentTracks[0]);
+                      navigate('now-playing');
+                    }}
+                    className="w-full h-full text-left block cursor-pointer"
+                  >
+                    <ArtworkImg
+                      src={recentTracks[0].artwork}
+                      alt={recentTracks[0].title}
+                      className="w-full h-full"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-dark-surface via-dark-surface/25 to-transparent" />
+                    <div className="absolute top-3 left-3">
+                      <span className="font-mono text-mono-sm px-2 py-0.5 rounded-full bg-dark-surface/80 backdrop-blur-xs text-dark-primary">
+                        {recentTracks[0].qualityLabel}
+                      </span>
+                    </div>
+                    <div className="absolute bottom-3 left-3 right-3">
+                      <p className="font-headline text-title-lg text-dark-on-surface leading-snug truncate">
+                        {recentTracks[0].title}
+                      </p>
+                      <p className="text-body-sm text-dark-on-surface-variant truncate">
+                        {recentTracks[0].artistName}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
+
+              <div className="col-span-5 flex flex-col gap-3">
+                {recentTracks.slice(1, 3).map((track) => {
+                  const active = currentTrack.id === track.id && isPlaying;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => playTrack(track)}
+                      className="relative flex-1 rounded-2xl overflow-hidden bg-dark-surface-container border border-dark-outline-variant/40 text-left cursor-pointer"
+                    >
+                      <ArtworkImg
+                        src={track.artwork}
+                        alt={track.title}
+                        className="w-full h-full"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-dark-surface/90 via-dark-surface/25 to-transparent" />
+                      {active && (
+                        <span className="absolute top-2 right-2 w-7 h-7 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center">
+                          <Icon name="graphic_eq" className="text-[16px]" />
+                        </span>
+                      )}
+                      <div className="absolute bottom-2.5 left-2.5 right-2.5">
+                        <p className="text-label-lg text-dark-on-surface truncate">
+                          {track.title}
+                        </p>
+                        <p className="text-body-sm text-dark-on-surface-variant truncate">
+                          {track.artistName}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
-        {/* Recommended For You (Language + Listening Taste) */}
+        {/* Recommended For You (Moods & Personalized Tastes) */}
         <section>
           <div className="flex items-center justify-between mb-2.5">
             <div>
@@ -576,76 +645,6 @@ export const HomeBentoScreen: React.FC = () => {
             ))}
           </div>
 
-          {ytHistory.length > 0 && (
-            <div className="mb-3">
-              <p className="text-label-sm text-dark-on-surface-variant mb-2">
-                Recently Played
-              </p>
-              <div className="flex gap-2.5 overflow-x-auto no-scrollbar -mx-5 px-5">
-                {ytHistory.slice(0, 5).map((entry) => {
-                  const ytItem: YouTubeMusicItem = {
-                    videoId: entry.videoId,
-                    title: entry.title,
-                    channelTitle: entry.channelTitle,
-                    channelId: '',
-                    thumbnail: entry.thumbnail,
-                    publishedAt: '',
-                    durationSec: entry.durationSec,
-                    isShort: false,
-                    isLive: false,
-                    embeddable: true,
-                    viewCount: 0,
-                    viewsLabel: '',
-                    watchUrl: entry.watchUrl,
-                    regionCode: entry.regionCode,
-                    source: 'youtube',
-                  };
-                  return (
-                    <button
-                      key={entry.videoId}
-                      type="button"
-                      onClick={() =>
-                        ytPlayer.playVideo(
-                          ytItem,
-                          ytHistory.slice(0, 5).map((h) => ({
-                            videoId: h.videoId,
-                            title: h.title,
-                            channelTitle: h.channelTitle,
-                            channelId: '',
-                            thumbnail: h.thumbnail,
-                            publishedAt: '',
-                            durationSec: h.durationSec,
-                            isShort: false,
-                            isLive: false,
-                            embeddable: true,
-                            viewCount: 0,
-                            viewsLabel: '',
-                            watchUrl: h.watchUrl,
-                            regionCode: h.regionCode,
-                            source: 'youtube',
-                          })),
-                        )
-                      }
-                      className="w-44 shrink-0 flex items-center gap-2.5 p-2 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 text-left hover:border-dark-primary/50 transition cursor-pointer"
-                    >
-                      <ArtworkImg
-                        src={entry.thumbnail}
-                        alt={entry.title}
-                        className="w-11 h-11 rounded-xl shrink-0"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-label-md text-dark-on-surface truncate">{entry.title}</p>
-                        <p className="text-body-sm text-dark-on-surface-variant truncate">
-                          {entry.channelTitle}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 pb-1">
             {MOOD_DISCOVERY_PRESETS.map((mood) => (
               <button
@@ -666,33 +665,33 @@ export const HomeBentoScreen: React.FC = () => {
 
           {userActivity.likedVideos.length > 0 && (
             <div className="mt-4">
-              <p className="text-label-sm text-dark-on-surface-variant mb-2">
-                Your Liked Official Songs
-              </p>
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-label-sm text-dark-on-surface-variant">
+                  Your Liked Official Songs
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate('playlist-details', { mediaPlaylistId: LIKED_MEDIA_PLAYLIST_ID })
+                  }
+                  className="text-label-sm text-dark-secondary hover:underline cursor-pointer"
+                >
+                  Open Playlist
+                </button>
+              </div>
               <div className="flex gap-2.5 overflow-x-auto no-scrollbar -mx-5 px-5">
                 {userActivity.likedVideos.slice(0, 6).map((entry) => {
-                  const ytItem: YouTubeMusicItem = {
-                    videoId: entry.videoId,
-                    title: entry.title,
-                    channelTitle: entry.channelTitle,
-                    channelId: '',
-                    thumbnail: entry.thumbnail,
-                    publishedAt: '',
-                    durationSec: entry.durationSec,
-                    isShort: false,
-                    isLive: false,
-                    embeddable: true,
-                    viewCount: 0,
-                    viewsLabel: '',
-                    watchUrl: entry.watchUrl,
-                    regionCode: entry.regionCode,
-                    source: 'youtube',
-                  };
+                  const ytItem = youtubeItemFromHistoryEntry(entry);
                   return (
                     <button
                       key={`liked-${entry.videoId}`}
                       type="button"
-                      onClick={() => ytPlayer.playVideo(ytItem)}
+                      onClick={() =>
+                        ytPlayer.playVideo(
+                          ytItem,
+                          userActivity.likedVideos.map(youtubeItemFromHistoryEntry),
+                        )
+                      }
                       className="w-44 shrink-0 flex items-center gap-2.5 p-2 rounded-2xl bg-dark-surface-container border border-dark-secondary/35 text-left hover:border-dark-secondary transition cursor-pointer"
                     >
                       <ArtworkImg
@@ -712,6 +711,66 @@ export const HomeBentoScreen: React.FC = () => {
               </div>
             </div>
           )}
+        </section>
+
+        {/* Public & Community Playlists — Shown at Bottom of Home */}
+        <section>
+          <div className="flex items-center justify-between mb-2.5">
+            <div>
+              <h2 className="font-headline text-headline-md text-dark-on-surface">
+                Public &amp; Community Playlists
+              </h2>
+              <p className="text-body-sm text-dark-on-surface-variant">
+                Shared liked mixes &amp; listener playlists
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('library')}
+              className="text-label-sm text-dark-primary hover:underline cursor-pointer shrink-0"
+            >
+              + Create
+            </button>
+          </div>
+          <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5 pb-1">
+            {publicSuggestedPlaylists.map((pl) => {
+              const cover = pl.tracks[0]?.thumbnail || '/dhun-logo.png';
+              return (
+                <div
+                  key={pl.id}
+                  className="w-44 shrink-0 rounded-2xl overflow-hidden bg-dark-surface-container border border-dark-outline-variant/40 hover:border-dark-primary/50 transition"
+                >
+                  <button
+                    type="button"
+                    onClick={() => navigate('playlist-details', { mediaPlaylistId: pl.id })}
+                    className="w-full text-left block cursor-pointer"
+                  >
+                    <div className="relative aspect-square bg-dark-surface-container-lowest">
+                      <ArtworkImg
+                        src={cover}
+                        alt={pl.name}
+                        className="w-full h-full"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-dark-surface/85 text-[10px] font-mono text-dark-primary">
+                        Public
+                      </span>
+                      <span className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center shadow">
+                        <Icon name="playlist_play" className="text-[18px]" />
+                      </span>
+                    </div>
+                    <div className="p-2.5">
+                      <p className="text-label-lg text-dark-on-surface truncate">{pl.name}</p>
+                      <p className="text-body-sm text-dark-on-surface-variant truncate">
+                        {pl.ownerName}
+                        {pl.tracks.length > 0 ? ` · ${pl.tracks.length} songs` : ''}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </section>
 
         {/* Local & Offline Quick Card */}
@@ -744,19 +803,21 @@ export const HomeBentoScreen: React.FC = () => {
   );
 };
 
-const TRENDING_TAGS = ['Arijit Singh', 'Meera Sen', 'Lo-Fi Beats', 'Acoustic', 'Raga', 'Monsoon'];
-
 const searchScreenYtCache = new Map<
   string,
   { items: YouTubeMusicItem[]; nextPageToken: string | null; storedAt: number }
 >();
 
 export const SearchScreen: React.FC = () => {
-  const { state, allTracks, playTrack, navigate, openMoreOptions, showToast } = useDhun();
+  const { state, navigate, showToast } = useDhun();
   const ytPlayer = useYouTubePlayer();
   const [ytHistory, setYtHistory] = useState<YouTubeHistoryEntry[]>(getYouTubeListeningHistory);
+  const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
   useEffect(() => {
-    const refresh = () => setYtHistory(getYouTubeListeningHistory());
+    const refresh = () => {
+      setYtHistory(getYouTubeListeningHistory());
+      setUserActivity(getUserActivityState());
+    };
     window.addEventListener('dhun:yt-history-updated', refresh);
     return () => window.removeEventListener('dhun:yt-history-updated', refresh);
   }, []);
@@ -764,27 +825,9 @@ export const SearchScreen: React.FC = () => {
     () => resolveActiveLanguages(state.app.musicLanguages).map((l) => l.key).join(','),
     [state.app.musicLanguages],
   );
-  const dynamicTags = useMemo(() => {
-    const custom = buildPersonalizedQueries({
-      ytHistory,
-      musicLanguages: state.app.musicLanguages,
-      likedTrackIds: state.likedTrackIds,
-      recentlyPlayedIds: state.recentlyPlayedIds,
-      allTracks,
-      preferredMoods: state.profile.moods,
-      tastePersonalization: state.privacy.tastePersonalization,
-    }).map((c) => c.query);
-    return Array.from(new Set([...custom, ...TRENDING_TAGS])).slice(0, 8);
-  }, [
-    ytHistory,
-    state.app.musicLanguages,
-    state.likedTrackIds,
-    state.recentlyPlayedIds,
-    allTracks,
-    state.profile.moods,
-    state.privacy.tastePersonalization,
-  ]);
+
   const [query, setQuery] = useState('');
+  const [searchEra, setSearchEra] = useState<MusicEraFilter>('latest');
   const [ytStatus, setYtStatus] = useState<MediaApiStatus['youtube'] | null>(null);
   const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
   const [ytItems, setYtItems] = useState<YouTubeMusicItem[]>([]);
@@ -797,7 +840,7 @@ export const SearchScreen: React.FC = () => {
   const trimmed = query.trim();
   const trimmedLower = trimmed.toLowerCase();
 
-  // Check server YouTube availability once
+  // Check server streaming status once
   useEffect(() => {
     let active = true;
     void fetch('/api/media/status')
@@ -805,16 +848,14 @@ export const SearchScreen: React.FC = () => {
       .then((data: MediaApiStatus | null) => {
         if (active && data?.youtube) setYtStatus(data.youtube);
       })
-      .catch(() => {
-        // Silent fallback: local search always remains available
-      });
+      .catch(() => {});
     return () => {
       active = false;
       abortRef.current?.abort();
     };
   }, []);
 
-  // Zero-quota suggestions when user types >= 2 chars
+  // Zero-quota suggestions when typing >= 2 chars
   useEffect(() => {
     if (trimmed.length < 2) {
       setYtSuggestions([]);
@@ -845,10 +886,17 @@ export const SearchScreen: React.FC = () => {
   }, [trimmed, trimmedLower, langQueryParam]);
 
   const fetchYouTubeSearch = useCallback(
-    async (searchText: string, pageToken: string | null = null) => {
+    async (searchText: string, eraFilter: MusicEraFilter, pageToken: string | null = null) => {
       const clean = searchText.trim();
-      if (clean.length < 3) return;
-      const cacheKey = clean.toLowerCase();
+      const usesTrending = clean.length < 2 && eraFilter === 'latest';
+      const effectiveQuery =
+        clean.length >= 2
+          ? clean
+          : buildEraQueryForLanguages(eraFilter, state.app.musicLanguages);
+
+      const cacheKey = usesTrending
+        ? `t:${langQueryParam || 'default'}`
+        : `s:${eraFilter}:${effectiveQuery.toLowerCase()}`;
       const isLoadMore = Boolean(pageToken);
 
       if (!isLoadMore) {
@@ -870,12 +918,20 @@ export const SearchScreen: React.FC = () => {
       setYtError(null);
 
       try {
-        const params = new URLSearchParams({ q: clean, region: 'IN', maxResults: '8' });
+        const params = new URLSearchParams({
+          region: 'IN',
+          maxResults: usesTrending ? '25' : '14',
+          era: eraFilter,
+          langs: langQueryParam || 'hindi,english,punjabi',
+        });
+        if (!usesTrending) params.set('q', effectiveQuery);
         if (pageToken) params.set('pageToken', pageToken);
 
-        const res = await fetch(`/api/media/youtube/search?${params.toString()}`, {
-          signal: ctrl.signal,
-        });
+        const endpoint = usesTrending
+          ? `/api/media/youtube/trending?${params.toString()}`
+          : `/api/media/youtube/search?${params.toString()}`;
+
+        const res = await fetch(endpoint, { signal: ctrl.signal });
         const data = (await res.json()) as Partial<YouTubePageResponse> & {
           error?: string;
           code?: string;
@@ -893,7 +949,7 @@ export const SearchScreen: React.FC = () => {
           if (data.code !== 'YOUTUBE_NOT_CONFIGURED') {
             setYtError({
               code: data.code,
-              message: data.error || 'Could not search YouTube right now.',
+              message: data.error || 'Could not load music right now.',
             });
           }
           return;
@@ -917,43 +973,43 @@ export const SearchScreen: React.FC = () => {
         setYtNextPageToken(nextToken);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setYtError({ message: 'Network error while searching YouTube.' });
+        setYtError({ message: 'Network error while fetching live music.' });
       } finally {
         setYtLoading(false);
         setYtLoadingMore(false);
       }
     },
-    [],
+    [langQueryParam, state.app.musicLanguages],
   );
 
-  // 550ms debounced YouTube search (only when configured & not quota-exhausted)
+  // Immediately show live API music on open, and debounce manual searches cleanly
   useEffect(() => {
-    if (trimmed.length < 3) {
-      setYtItems([]);
-      setYtNextPageToken(null);
-      setYtError(null);
-      return;
-    }
     if (!ytStatus?.configured || ytStatus.quota.exhausted) return;
+    if (trimmed.length === 1) return;
 
+    const delay = trimmed.length === 0 ? 0 : 480;
     const timer = window.setTimeout(() => {
-      void fetchYouTubeSearch(trimmed, null);
-    }, 550);
+      if (trimmed.length >= 2) recordSearchIntent(trimmed);
+      void fetchYouTubeSearch(trimmed, searchEra, null);
+    }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [trimmed, ytStatus?.configured, ytStatus?.quota.exhausted, fetchYouTubeSearch]);
+  }, [trimmed, searchEra, ytStatus?.configured, ytStatus?.quota.exhausted, fetchYouTubeSearch]);
 
-  const matchingTracks = useMemo(() => {
-    if (!trimmedLower) return allTracks.slice(0, 7);
-    return allTracks.filter(
-      (t) =>
-        t.title.toLowerCase().includes(trimmedLower) ||
-        t.artistName.toLowerCase().includes(trimmedLower) ||
-        t.albumTitle.toLowerCase().includes(trimmedLower) ||
-        t.category.toLowerCase().includes(trimmedLower) ||
-        (t.hindiTitle && t.hindiTitle.toLowerCase().includes(trimmedLower)),
+  const rankedResults = useMemo(() => {
+    const isManualSearch = trimmed.length >= 2;
+    return rankYouTubeItemsByTaste(
+      ytItems.filter((item) => !item.isShort),
+      ytHistory,
+      state.app.musicLanguages,
+      state.privacy.tastePersonalization,
+      {
+        excludePlayed: !isManualSearch,
+        filterUnrequestedRegions: !isManualSearch,
+        era: searchEra,
+      },
     );
-  }, [trimmedLower, allTracks]);
+  }, [ytItems, trimmed.length, ytHistory, state.app.musicLanguages, state.privacy.tastePersonalization, searchEra]);
 
   const matchingArtists = useMemo(() => {
     if (!trimmedLower) return [];
@@ -963,15 +1019,6 @@ export const SearchScreen: React.FC = () => {
         a.genre.toLowerCase().includes(trimmedLower),
     );
   }, [trimmedLower]);
-
-  const handleCopyVideoId = async (videoId: string) => {
-    try {
-      if (navigator.clipboard) await navigator.clipboard.writeText(videoId);
-      showToast(`Copied ID ${videoId}`);
-    } catch {
-      showToast(videoId);
-    }
-  };
 
   return (
     <div className="min-h-screen bg-dark-surface pb-44">
@@ -988,7 +1035,7 @@ export const SearchScreen: React.FC = () => {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Songs, artists, YouTube music, or local MP3s..."
+            placeholder="Search any song, singer, 2021 hits, or regional..."
             className="w-full h-12 pl-11 pr-11 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/60 text-body-md text-dark-on-surface placeholder:text-dark-outline focus:border-dark-primary focus:outline-none"
           />
           {query && (
@@ -1003,9 +1050,27 @@ export const SearchScreen: React.FC = () => {
           )}
         </div>
 
+        {/* Era filter pills right inside Search */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5">
+          {MUSIC_ERA_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setSearchEra(opt.id)}
+              className={`h-8 px-3 rounded-full border text-label-sm shrink-0 transition cursor-pointer ${
+                searchEra === opt.id
+                  ? 'bg-dark-primary text-dark-on-primary border-dark-primary font-semibold'
+                  : 'bg-dark-surface-container border-dark-outline-variant/45 text-dark-on-surface-variant hover:text-dark-on-surface'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {/* Zero-quota inline suggestions */}
         {ytSuggestions.length > 0 && (
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-2.5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-2">
             {ytSuggestions.map((s) => (
               <button
                 key={s}
@@ -1021,180 +1086,191 @@ export const SearchScreen: React.FC = () => {
       </header>
 
       <main className="px-5 space-y-6 pt-2">
-        {/* Quick Discovery Launch */}
-        <section>
-          <button
-            type="button"
-            onClick={() =>
-              navigate('live-media', {
-                mediaSource: 'youtube',
-                initialQuery: trimmed || undefined,
-              })
-            }
-            className="w-full h-11 px-4 rounded-2xl bg-dark-surface-container border border-dark-primary/35 text-label-lg text-dark-primary flex items-center justify-center gap-2 hover:bg-dark-surface-container-high transition cursor-pointer"
-          >
-            <Icon name="smart_display" className="text-[19px]" />
-            <span className="truncate">
-              {trimmed ? `Explore "${trimmed}" in Official Channels` : 'Browse Official Music Channels'}
-            </span>
-          </button>
-        </section>
-
-        {/* ==================== YOUTUBE MUSIC RESULTS SECTION (FIRST WHEN SEARCHING) ==================== */}
-        {trimmed.length >= 3 && (
-          <section className="space-y-3 pt-1">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Icon name="smart_display" filled className="text-[20px] text-dark-primary" />
-                <h2 className="font-headline text-title-lg text-dark-on-surface">
-                  Official Songs &amp; Videos
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  navigate('live-media', { mediaSource: 'youtube', initialQuery: trimmed })
-                }
-                className="text-label-sm text-dark-primary hover:underline cursor-pointer"
-              >
-                Open Discovery
-              </button>
+        {/* ==================== LIVE API MUSIC RESULTS SECTION (ALWAYS ACTIVE FIRST) ==================== */}
+        <section className="space-y-3 pt-1">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Icon name="smart_display" filled className="text-[20px] text-dark-primary" />
+              <h2 className="font-headline text-title-lg text-dark-on-surface">
+                {trimmed.length >= 2
+                  ? `Live Matches (${rankedResults.length})`
+                  : searchEra === 'latest'
+                    ? 'Live Official Stream'
+                    : `${MUSIC_ERA_OPTIONS.find((e) => e.id === searchEra)?.label || 'Official'} Stream`}
+              </h2>
             </div>
+            <button
+              type="button"
+              onClick={() =>
+                navigate('live-media', {
+                  mediaSource: 'youtube',
+                  initialQuery: trimmed || undefined,
+                  mediaEra: searchEra === 'all' ? 'latest' : searchEra,
+                })
+              }
+              className="text-label-sm text-dark-primary hover:underline cursor-pointer"
+            >
+              Open Discovery
+            </button>
+          </div>
 
-            {ytStatus && !ytStatus.configured ? (
-              <div className="p-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 text-body-sm text-dark-on-surface-variant space-y-1.5">
-                <p className="text-title-md text-dark-on-surface">YouTube API key not configured</p>
-                <p>
-                  Add <code className="font-mono text-dark-primary">YOUTUBE_API_KEY</code> in{' '}
-                  <code className="font-mono">.env</code> on the server to include live YouTube
-                  results here.
-                </p>
-              </div>
-            ) : ytStatus?.quota.exhausted || ytError ? (
-              <div className="p-4 rounded-2xl bg-dark-error-container/35 border border-dark-error/40 text-body-sm text-dark-on-error-container">
-                {ytError?.message ||
-                  'YouTube API daily quota is reached. Local MP3 and Dhun Library search continue working normally.'}
-              </div>
-            ) : ytLoading ? (
-              <div className="space-y-2.5">
-                {[1, 2, 3].map((n) => (
-                  <div
-                    key={n}
-                    className="h-20 rounded-2xl bg-dark-surface-container animate-pulse"
-                  />
-                ))}
-              </div>
-            ) : ytItems.length === 0 ? (
-              <p className="text-body-sm text-dark-on-surface-variant">
-                No YouTube music videos matched &ldquo;{trimmed}&rdquo;.
+          {ytStatus && !ytStatus.configured ? (
+            <div className="p-4 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 text-body-sm text-dark-on-surface-variant space-y-1.5">
+              <p className="text-title-md text-dark-on-surface">Live Streaming API Not Configured</p>
+              <p>
+                Configure the streaming key on the server to browse and play live online music here.
               </p>
-            ) : (
-              <div className="space-y-2.5">
-                {ytItems.map((item) => {
-                  const isCurrent =
-                    ytPlayer.activeSource === 'youtube' &&
-                    ytPlayer.currentVideo?.videoId === item.videoId;
-                  const isActivePlaying = isCurrent && ytPlayer.isPlaying;
+            </div>
+          ) : ytStatus?.quota.exhausted || ytError ? (
+            <div className="p-4 rounded-2xl bg-dark-error-container/35 border border-dark-error/40 text-body-sm text-dark-on-error-container">
+              {ytError?.message ||
+                'Daily live music API quota is reached. Your Offline MP3s in Library continue working normally.'}
+            </div>
+          ) : ytLoading ? (
+            <div className="space-y-2.5">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="h-20 rounded-2xl bg-dark-surface-container animate-pulse"
+                />
+              ))}
+            </div>
+          ) : rankedResults.length === 0 ? (
+            <p className="text-body-sm text-dark-on-surface-variant">
+              {trimmed.length >= 2
+                ? `No songs matched "${trimmed}". Try a singer or song title.`
+                : 'Tap above or type a song name to stream live music.'}
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {rankedResults.map((item) => {
+                const isCurrent =
+                  ytPlayer.activeSource === 'youtube' &&
+                  ytPlayer.currentVideo?.videoId === item.videoId;
+                const isActivePlaying = isCurrent && ytPlayer.isPlaying;
+                const isLiked = userActivity.likedVideoIds.includes(item.videoId);
 
-                  return (
-                    <article
-                      key={item.videoId}
-                      className={`p-2.5 rounded-2xl border transition ${
-                        isCurrent
-                          ? 'bg-dark-primary/15 border-dark-primary/60'
-                          : 'bg-dark-surface-container border-dark-outline-variant/35'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            isCurrent
-                              ? ytPlayer.togglePlay()
-                              : ytPlayer.playVideo(item, ytItems)
-                          }
-                          className="relative w-22 aspect-video rounded-xl overflow-hidden shrink-0 bg-dark-surface-container-lowest cursor-pointer"
-                        >
-                          <ArtworkImg
-                            src={item.thumbnail}
-                            alt={item.title}
-                            className="w-full h-full"
-                          />
-                          {(item.durationSec > 0 || item.isLive) && (
-                            <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white tabular-nums">
-                              {item.isLive ? 'LIVE' : formatTime(item.durationSec)}
-                            </span>
+                return (
+                  <article
+                    key={item.videoId}
+                    className={`p-2.5 rounded-2xl border transition ${
+                      isCurrent
+                        ? 'bg-dark-primary/15 border-dark-primary/60'
+                        : 'bg-dark-surface-container border-dark-outline-variant/35'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isCurrent
+                            ? ytPlayer.togglePlay()
+                            : ytPlayer.playVideo(item, rankedResults)
+                        }
+                        className="relative w-22 aspect-video rounded-xl overflow-hidden shrink-0 bg-dark-surface-container-lowest cursor-pointer"
+                      >
+                        <ArtworkImg
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="w-full h-full"
+                        />
+                        {(item.durationSec > 0 || item.isLive) && (
+                          <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white tabular-nums">
+                            {item.isLive ? 'LIVE' : formatTime(item.durationSec)}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isCurrent
+                            ? ytPlayer.togglePlay()
+                            : ytPlayer.playVideo(item, rankedResults)
+                        }
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <p className="text-title-md text-dark-on-surface line-clamp-2 leading-snug">
+                          {item.title}
+                        </p>
+                        <p className="text-body-sm text-dark-on-surface-variant flex items-center gap-1 truncate mt-0.5">
+                          {item.isOfficialChannel && (
+                            <Icon
+                              name="verified"
+                              className="text-[14px] text-dark-primary shrink-0"
+                            />
                           )}
-                        </button>
+                          <span className="truncate">
+                            {item.channelTitle}
+                            {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
+                          </span>
+                        </p>
+                      </button>
 
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            isCurrent
-                              ? ytPlayer.togglePlay()
-                              : ytPlayer.playVideo(item, ytItems)
-                          }
-                          className="min-w-0 flex-1 text-left cursor-pointer"
+                          onClick={() => {
+                            const nowLiked = toggleLikeYouTubeVideo(item);
+                            showToast(nowLiked ? 'Liked · Added to Liked Mix' : 'Removed like');
+                          }}
+                          aria-label="Like song"
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-secondary cursor-pointer"
                         >
-                          <p className="text-title-md text-dark-on-surface line-clamp-2 leading-snug">
-                            {item.title}
-                          </p>
-                          <p className="text-body-sm text-dark-on-surface-variant flex items-center gap-1 truncate mt-0.5">
-                            {item.isOfficialChannel && (
-                              <Icon
-                                name="verified"
-                                className="text-[14px] text-dark-primary shrink-0"
-                              />
-                            )}
-                            <span className="truncate">
-                              {item.channelTitle}
-                              {item.viewsLabel ? ` · ${item.viewsLabel}` : ''}
-                            </span>
-                          </p>
+                          <Icon
+                            name="favorite"
+                            filled={isLiked}
+                            className={`text-[18px] ${isLiked ? 'text-dark-secondary' : ''}`}
+                          />
                         </button>
-
+                        <button
+                          type="button"
+                          onClick={() => openAddToMediaPlaylist(item)}
+                          aria-label="Add to playlist"
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary cursor-pointer"
+                        >
+                          <Icon name="playlist_add" className="text-[19px]" />
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
                             isCurrent
                               ? ytPlayer.togglePlay()
-                              : ytPlayer.playVideo(item, ytItems)
+                              : ytPlayer.playVideo(item, rankedResults)
                           }
                           aria-label={isActivePlaying ? `Pause ${item.title}` : `Play ${item.title}`}
-                          className="w-11 h-11 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center shrink-0 active:scale-95 transition cursor-pointer"
+                          className="w-10 h-10 rounded-full bg-dark-primary text-dark-on-primary flex items-center justify-center shrink-0 active:scale-95 transition cursor-pointer"
                         >
                           <Icon
                             name={isActivePlaying ? 'pause' : 'play_arrow'}
                             filled
-                            className="text-[22px]"
+                            className="text-[20px]"
                           />
                         </button>
                       </div>
+                    </div>
+                  </article>
+                );
+              })}
 
-                    </article>
-                  );
-                })}
+              {ytNextPageToken && (
+                <button
+                  type="button"
+                  disabled={ytLoadingMore}
+                  onClick={() => void fetchYouTubeSearch(trimmed, searchEra, ytNextPageToken)}
+                  className="w-full h-11 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/50 text-label-lg text-dark-primary hover:bg-dark-surface-container-high disabled:opacity-50 transition cursor-pointer"
+                >
+                  {ytLoadingMore ? 'Loading more…' : 'Load More Results'}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
 
-                {ytNextPageToken && (
-                  <button
-                    type="button"
-                    disabled={ytLoadingMore}
-                    onClick={() => void fetchYouTubeSearch(trimmed, ytNextPageToken)}
-                    className="w-full h-11 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/50 text-label-lg text-dark-primary hover:bg-dark-surface-container-high disabled:opacity-50 transition cursor-pointer"
-                  >
-                    {ytLoadingMore ? 'Loading more…' : 'Load More YouTube Results'}
-                  </button>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ==================== LOCAL & DHUN LIBRARY SECTION ==================== */}
         {matchingArtists.length > 0 && (
           <section className="space-y-2.5">
             <h2 className="font-headline text-title-lg text-dark-on-surface">
-              Dhun Library Artists
+              Dhun Artists
             </h2>
             {matchingArtists.map((artist) => (
               <button
@@ -1211,7 +1287,7 @@ export const SearchScreen: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <p className="text-title-md text-dark-on-surface truncate">{artist.name}</p>
                   <p className="text-body-sm text-dark-on-surface-variant truncate">
-                    {artist.genre} · Dhun Library
+                    {artist.genre}
                   </p>
                 </div>
                 <Icon name="chevron_right" className="text-[20px] text-dark-outline" />
@@ -1220,71 +1296,25 @@ export const SearchScreen: React.FC = () => {
           </section>
         )}
 
-        {(!trimmed || matchingTracks.length > 0) && (
-          <section>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-headline text-title-lg text-dark-on-surface">
-                {trimmed
-                  ? `Local & Offline Tracks (${matchingTracks.length})`
-                  : 'Local & Offline Library'}
-              </h2>
-              {!trimmed && (
-                <button
-                  type="button"
-                  onClick={() => navigate('downloads')}
-                  className="text-label-sm text-dark-primary hover:underline cursor-pointer"
-                >
-                  + Import MP3
-                </button>
-              )}
-            </div>
-
-            {matchingTracks.length === 0 ? (
-              <div className="p-5 rounded-3xl bg-dark-surface-container border border-dark-outline-variant/40 text-center">
-                <p className="text-title-md text-dark-on-surface">No local MP3 tracks yet</p>
-                <p className="text-body-sm text-dark-on-surface-variant mt-1">
-                  Import MP3 files from your device or search live official songs above.
+        {/* Local / Offline MP3s separated neatly to Library -> Downloads */}
+        <section>
+          <button
+            type="button"
+            onClick={() => navigate('downloads')}
+            className="w-full p-3.5 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/40 flex items-center justify-between text-left hover:bg-dark-surface-container-high transition cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Icon name="folder_open" className="text-[20px] text-dark-on-surface-variant shrink-0" />
+              <div className="min-w-0">
+                <p className="text-label-lg text-dark-on-surface">Device &amp; Offline MP3s</p>
+                <p className="text-body-sm text-dark-on-surface-variant truncate">
+                  Saved files live inside Library &gt; Downloads
                 </p>
               </div>
-            ) : (
-              <div className="space-y-2">
-                {matchingTracks.map((track) => (
-                  <div
-                    key={track.id}
-                    className="flex items-center gap-3 p-2.5 rounded-2xl bg-dark-surface-container/70 hover:bg-dark-surface-container transition"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => playTrack(track)}
-                      className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
-                    >
-                      <ArtworkImg
-                        src={track.artwork}
-                        alt={track.title}
-                        className="w-12 h-12 rounded-xl shrink-0"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-title-md text-dark-on-surface truncate">{track.title}</p>
-                        <p className="text-body-sm text-dark-on-surface-variant truncate">
-                          {track.artistName} · {formatTime(track.durationSec)} ·{' '}
-                          {track.isLocalUpload ? 'Local MP3' : 'Offline Audio'}
-                        </p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openMoreOptions(track)}
-                      aria-label={`More options for ${track.title}`}
-                      className="w-10 h-10 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-on-surface shrink-0 cursor-pointer"
-                    >
-                      <Icon name="more_vert" className="text-[20px]" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+            </div>
+            <Icon name="chevron_right" className="text-[19px] text-dark-outline shrink-0" />
+          </button>
+        </section>
       </main>
 
       <MiniPlayerAndNav activeTab="search" variant="search-center-play" />
@@ -1297,12 +1327,28 @@ export const LibraryHubScreen: React.FC = () => {
     state,
     localTracks,
     allPlaylists,
-    createUserPlaylist,
     navigate,
+    showToast,
   } = useDhun();
 
   const [showCreate, setShowCreate] = useState(false);
   const [playlistTitle, setPlaylistTitle] = useState('');
+  const [playlistPublic, setPlaylistPublic] = useState(true);
+  const [mediaPlaylists, setMediaPlaylists] = useState<UserMediaPlaylist[]>(getUserMediaPlaylists);
+  const [userActivity, setUserActivity] = useState<UserActivityState>(getUserActivityState);
+
+  useEffect(() => {
+    const refresh = () => {
+      setMediaPlaylists(getUserMediaPlaylists());
+      setUserActivity(getUserActivityState());
+    };
+    window.addEventListener('dhun:media-playlists-updated', refresh);
+    window.addEventListener('dhun:yt-history-updated', refresh);
+    return () => {
+      window.removeEventListener('dhun:media-playlists-updated', refresh);
+      window.removeEventListener('dhun:yt-history-updated', refresh);
+    };
+  }, []);
 
   const savedAlbums = ALBUMS.filter((a) => state.savedAlbumIds.includes(a.id));
   const followedArtists = ARTISTS.filter((a) => state.followedArtistIds.includes(a.id));
@@ -1310,11 +1356,18 @@ export const LibraryHubScreen: React.FC = () => {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!playlistTitle.trim()) return;
-    const pl = createUserPlaylist(playlistTitle.trim());
+    const pl = createUserMediaPlaylist(
+      playlistTitle.trim(),
+      state.profile.name || 'Dhun Listener',
+      playlistPublic,
+    );
     setPlaylistTitle('');
     setShowCreate(false);
-    navigate('playlist-details', { playlistId: pl.id });
+    showToast(`Created "${pl.name}"`);
+    navigate('playlist-details', { mediaPlaylistId: pl.id });
   };
+
+  const totalLikedCount = userActivity.likedVideos.length + state.likedTrackIds.length;
 
   return (
     <div className="min-h-screen bg-dark-surface pb-44">
@@ -1343,13 +1396,13 @@ export const LibraryHubScreen: React.FC = () => {
             onSubmit={handleCreate}
             className="p-4 rounded-2xl bg-dark-surface-container border border-dark-primary/40 space-y-3"
           >
-            <p className="text-title-md text-dark-on-surface">Create New Playlist</p>
+            <p className="text-title-md text-dark-on-surface">Create Custom Song Playlist</p>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={playlistTitle}
                 onChange={(e) => setPlaylistTitle(e.target.value)}
-                placeholder="e.g. Midnight Chai Sessions"
+                placeholder="e.g. Late Night Vibes"
                 className="flex-1 h-11 px-3.5 rounded-xl bg-dark-surface-container-lowest border border-dark-outline-variant/60 text-body-md text-dark-on-surface placeholder:text-dark-outline"
               />
               <button
@@ -1359,6 +1412,16 @@ export const LibraryHubScreen: React.FC = () => {
                 Save
               </button>
             </div>
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-body-sm text-dark-on-surface-variant">
+                Public (Show in Home Community Suggestions)
+              </span>
+              <SwitchControl
+                checked={playlistPublic}
+                onChange={() => setPlaylistPublic((v) => !v)}
+                label="Make playlist public"
+              />
+            </label>
           </form>
         )}
 
@@ -1374,7 +1437,7 @@ export const LibraryHubScreen: React.FC = () => {
             </div>
             <p className="font-headline text-title-lg text-dark-on-surface">Liked Songs</p>
             <p className="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums mt-0.5">
-              {state.likedTrackIds.length} tracks
+              {totalLikedCount} songs
             </p>
           </button>
 
@@ -1392,6 +1455,63 @@ export const LibraryHubScreen: React.FC = () => {
             </p>
           </button>
         </div>
+
+        {/* Custom Online Song Playlists */}
+        {mediaPlaylists.length > 0 && (
+          <section>
+            <h2 className="font-headline text-headline-md text-dark-on-surface mb-3">
+              Your Custom Playlists ({mediaPlaylists.length})
+            </h2>
+            <div className="space-y-2.5">
+              {mediaPlaylists.map((pl) => (
+                <div
+                  key={pl.id}
+                  className="flex items-center gap-3 p-2.5 rounded-2xl bg-dark-surface-container border border-dark-outline-variant/35"
+                >
+                  <button
+                    type="button"
+                    onClick={() => navigate('playlist-details', { mediaPlaylistId: pl.id })}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <ArtworkImg
+                      src={pl.tracks[0]?.thumbnail || '/dhun-logo.png'}
+                      alt={pl.name}
+                      className="w-13 h-13 rounded-xl shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-title-md text-dark-on-surface truncate">{pl.name}</p>
+                      <p className="text-body-sm text-dark-on-surface-variant truncate">
+                        {pl.tracks.length} songs · {pl.isPublic ? 'Public' : 'Private'}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMediaPlaylists(toggleMediaPlaylistPublic(pl.id));
+                      showToast(pl.isPublic ? `"${pl.name}" set to Private` : `"${pl.name}" is now Public`);
+                    }}
+                    className={`h-8 px-2.5 rounded-full border text-[11px] font-medium cursor-pointer shrink-0 ${
+                      pl.isPublic
+                        ? 'bg-dark-primary/15 border-dark-primary/40 text-dark-primary'
+                        : 'bg-dark-surface-container-high border-dark-outline-variant/40 text-dark-on-surface-variant'
+                    }`}
+                  >
+                    {pl.isPublic ? 'Public' : 'Private'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('playlist-details', { mediaPlaylistId: pl.id })}
+                    aria-label={`Open ${pl.name}`}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-dark-outline cursor-pointer"
+                  >
+                    <Icon name="chevron_right" className="text-[20px]" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Playlists */}
         <section>

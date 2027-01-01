@@ -1,7 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { useDhun } from '../context/DhunContext';
 import { useYouTubePlayer } from '../context/YouTubePlayerContext';
-import type { RouteName } from '../types';
+import type { RouteName, YouTubeMusicItem } from '../types';
+import {
+  addTrackToMediaPlaylist,
+  createUserMediaPlaylist,
+  getUserMediaPlaylists,
+  removeTrackFromMediaPlaylist,
+  type UserMediaPlaylist,
+} from '../utils/recommendations';
+
+export function openAddToMediaPlaylist(item: YouTubeMusicItem): void {
+  window.dispatchEvent(
+    new CustomEvent<YouTubeMusicItem>('dhun:open-add-to-media-playlist', { detail: item }),
+  );
+}
 
 export const Icon: React.FC<{
   name: string;
@@ -555,6 +568,168 @@ const SheetActionRow: React.FC<{
     </span>
   </button>
 );
+
+export const AddToMediaPlaylistSheet: React.FC = () => {
+  const { state, showToast } = useDhun();
+  const [targetItem, setTargetItem] = useState<YouTubeMusicItem | null>(null);
+  const [playlists, setPlaylists] = useState<UserMediaPlaylist[]>(getUserMediaPlaylists);
+  const [newName, setNewName] = useState('');
+  const [newIsPublic, setNewIsPublic] = useState(true);
+
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const custom = ev as CustomEvent<YouTubeMusicItem>;
+      if (custom.detail) {
+        setPlaylists(getUserMediaPlaylists());
+        setTargetItem(custom.detail);
+      }
+    };
+    const onUpdated = () => setPlaylists(getUserMediaPlaylists());
+    window.addEventListener('dhun:open-add-to-media-playlist', onOpen);
+    window.addEventListener('dhun:media-playlists-updated', onUpdated);
+    return () => {
+      window.removeEventListener('dhun:open-add-to-media-playlist', onOpen);
+      window.removeEventListener('dhun:media-playlists-updated', onUpdated);
+    };
+  }, []);
+
+  if (!targetItem) return null;
+
+  const handleCreateAndAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newName.trim();
+    if (!clean) return;
+    const created = createUserMediaPlaylist(
+      clean,
+      state.profile.name || 'Dhun Listener',
+      newIsPublic,
+      targetItem,
+    );
+    setPlaylists(getUserMediaPlaylists());
+    setNewName('');
+    showToast(`Added to "${created.name}" (${created.isPublic ? 'Public' : 'Private'})`);
+    setTargetItem(null);
+  };
+
+  const handleTogglePlaylistTrack = (pl: UserMediaPlaylist) => {
+    const exists = pl.tracks.some((t) => t.videoId === targetItem.videoId);
+    if (exists) {
+      setPlaylists(removeTrackFromMediaPlaylist(pl.id, targetItem.videoId));
+      showToast(`Removed from "${pl.name}"`);
+    } else {
+      setPlaylists(addTrackToMediaPlaylist(pl.id, targetItem));
+      showToast(`Added to "${pl.name}"`);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add song to playlist"
+      className="fixed inset-0 z-[95] flex items-end justify-center bg-black/65 backdrop-blur-xs"
+      onClick={() => setTargetItem(null)}
+    >
+      <div
+        className="w-full max-w-[390px] rounded-t-3xl bg-dark-surface-container border-t border-dark-outline-variant/60 p-5 pb-8 max-h-[82vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-10 h-1 rounded-full bg-dark-outline-variant mx-auto mb-4" />
+        <div className="flex items-center gap-3 pb-4 border-b border-dark-outline-variant/40">
+          <ArtworkImg
+            src={targetItem.thumbnail}
+            alt={targetItem.title}
+            className="w-12 h-12 rounded-xl shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-title-md text-dark-on-surface truncate">{targetItem.title}</p>
+            <p className="text-body-sm text-dark-on-surface-variant truncate">
+              {targetItem.channelTitle}
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateAndAdd} className="pt-4 space-y-2.5">
+          <p className="text-label-sm uppercase tracking-wider text-dark-primary">
+            Create New Playlist
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Playlist name (e.g. Night Vibes)"
+              className="flex-1 h-11 px-3.5 rounded-xl bg-dark-surface-container-lowest border border-dark-outline-variant/60 text-body-md text-dark-on-surface placeholder:text-dark-outline focus:border-dark-primary focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-11 px-4 rounded-xl bg-dark-primary text-dark-on-primary text-label-lg font-semibold cursor-pointer shrink-0"
+            >
+              Save
+            </button>
+          </div>
+          <label className="flex items-center justify-between pt-1 cursor-pointer">
+            <span className="text-body-sm text-dark-on-surface-variant">
+              Public (show in community suggestions)
+            </span>
+            <SwitchControl
+              checked={newIsPublic}
+              onChange={() => setNewIsPublic((v) => !v)}
+              label="Make new playlist public"
+            />
+          </label>
+        </form>
+
+        <div className="pt-4 space-y-2">
+          <p className="text-label-sm uppercase tracking-wider text-dark-on-surface-variant">
+            Your Playlists ({playlists.length})
+          </p>
+          {playlists.length === 0 ? (
+            <p className="text-body-sm text-dark-on-surface-variant py-2">
+              Create your first custom playlist above to save songs here.
+            </p>
+          ) : (
+            playlists.map((pl) => {
+              const hasTrack = pl.tracks.some((t) => t.videoId === targetItem.videoId);
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => handleTogglePlaylistTrack(pl)}
+                  className={`w-full flex items-center justify-between gap-3 p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    hasTrack
+                      ? 'bg-dark-primary/15 border-dark-primary/50'
+                      : 'bg-dark-surface-container-high/50 border-dark-outline-variant/35 hover:border-dark-primary/40'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-title-md text-dark-on-surface truncate">{pl.name}</p>
+                    <p className="text-body-sm text-dark-on-surface-variant">
+                      {pl.tracks.length} songs · {pl.isPublic ? 'Public' : 'Private'}
+                    </p>
+                  </div>
+                  <Icon
+                    name={hasTrack ? 'check_circle' : 'add_circle_outline'}
+                    filled={hasTrack}
+                    className={`text-[22px] ${hasTrack ? 'text-dark-primary' : 'text-dark-on-surface-variant'}`}
+                  />
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setTargetItem(null)}
+          className="mt-4 w-full h-11 rounded-full bg-dark-surface-container-high text-dark-on-surface text-label-lg cursor-pointer"
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const ToastBanner: React.FC = () => {
   const { toastMessage } = useDhun();

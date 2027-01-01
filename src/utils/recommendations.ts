@@ -13,6 +13,36 @@ export interface YouTubeHistoryEntry {
 
 const YT_HISTORY_KEY = 'dhun_yt_history_v1';
 const USER_ACTIVITY_KEY = 'dhun_user_activity_v1';
+const USER_MEDIA_PLAYLISTS_KEY = 'dhun_media_playlists_v1';
+const LIKED_PROFILE_PUBLIC_KEY = 'dhun_liked_profile_public_v1';
+
+export const LIKED_MEDIA_PLAYLIST_ID = '__liked_videos__';
+
+export type MusicEraFilter = 'latest' | '2021-2024' | 'classic-2021' | 'all';
+
+export interface MusicEraOption {
+  id: MusicEraFilter;
+  label: string;
+  subtitle: string;
+}
+
+export const MUSIC_ERA_OPTIONS: MusicEraOption[] = [
+  { id: 'latest', label: 'New Launches', subtitle: 'Fresh official releases' },
+  { id: '2021-2024', label: '2021–2024', subtitle: 'Modern hits' },
+  { id: 'classic-2021', label: '2021 & Older', subtitle: 'Evergreen classics' },
+];
+
+export interface UserMediaPlaylist {
+  id: string;
+  name: string;
+  ownerName: string;
+  isPublic: boolean;
+  createdAt: number;
+  updatedAt: number;
+  tracks: YouTubeHistoryEntry[];
+  isCommunityCurated?: boolean;
+  discoveryQuery?: string;
+}
 
 export type MoodTag = 'romantic' | 'sad' | 'party' | 'chill' | 'sufi';
 
@@ -602,10 +632,118 @@ export function buildPersonalizedQueries(params: {
   return chips.slice(0, 8);
 }
 
+const REGIONAL_LANGUAGE_RULES: Array<{
+  langKey: string;
+  pattern: RegExp;
+}> = [
+  {
+    langKey: 'telugu',
+    pattern:
+      /[\u0C00-\u0C7F]|\b(telugu|tollywood|t-series\s*telugu|saregama\s*telugu|aditya\s*music|lahari\s*music|mango\s*music|geetha\s*arts|mythri|allu\s*arjun|mahesh\s*babu|prabhas|jr\s*ntr|ram\s*charan|pawan\s*kalyan)\b/i,
+  },
+  {
+    langKey: 'tamil',
+    pattern:
+      /[\u0B80-\u0BFF]|\b(tamil|kollywood|sony\s*music\s*south|saregama\s*tamil|think\s*music|anirudh|vijay\s*antony|thalapathy|dhanush|ilayaraja)\b/i,
+  },
+  {
+    langKey: 'malayalam',
+    pattern:
+      /[\u0D00-\u0D7F]|\b(malayalam|mollywood|saregama\s*malayalam|manorama\s*music|satyam\s*audios|mohanlal|mammootty|dulquer)\b/i,
+  },
+  {
+    langKey: 'kannada',
+    pattern:
+      /[\u0C80-\u0CFF]|\b(kannada|sandalwood|anand\s*audio|jhankar\s*music|ashwini\s*recording|saregama\s*kannada|kiccha)\b/i,
+  },
+  {
+    langKey: 'bhojpuri',
+    pattern:
+      /\b(bhojpuri|wave\s*music|worldwide\s*records\s*bhojpuri|team\s*films|pawan\s*singh|khesari|nirahua|ritesh\s*pandey|amrapali|akanksha\s*dubey|arkestra|chhath)\b/i,
+  },
+  {
+    langKey: 'bengali',
+    pattern: /[\u0980-\u09FF]|\b(bengali|bangla|svf|rabindra|anupam\s*roy)\b/i,
+  },
+  {
+    langKey: 'marathi',
+    pattern: /\b(marathi|everest\s*marathi|fountain\s*music\s*marathi|lavani)\b/i,
+  },
+];
+
+/** Filters out regional South Indian / Bhojpuri / unselected regional songs from default suggestions. */
+export function filterUnwantedRegionalYouTubeItems(
+  items: YouTubeMusicItem[],
+  musicLanguages: string[],
+): YouTubeMusicItem[] {
+  const activeSet = new Set(resolveActiveLanguages(musicLanguages).map((l) => l.key as string));
+  for (const raw of musicLanguages) {
+    const lower = raw.toLowerCase();
+    for (const rule of REGIONAL_LANGUAGE_RULES) {
+      if (lower.includes(rule.langKey)) activeSet.add(rule.langKey);
+    }
+  }
+
+  return items.filter((item) => {
+    const text = `${item.title} ${item.channelTitle}`;
+    for (const rule of REGIONAL_LANGUAGE_RULES) {
+      if (!activeSet.has(rule.langKey) && rule.pattern.test(text)) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+/** Builds a language-aware search query for a chosen music release era. */
+export function buildEraQueryForLanguages(
+  era: MusicEraFilter,
+  musicLanguages: string[],
+): string {
+  const active = resolveActiveLanguages(musicLanguages);
+  const primary = active[0]?.shortLabel || 'Hindi';
+  const langLead = primary === 'Hindi' ? 'Hindi Bollywood' : primary;
+  if (era === 'classic-2021') {
+    return `${langLead} evergreen hit songs official`;
+  }
+  if (era === '2021-2024') {
+    return `${langLead} superhit songs 2022 2023 official`;
+  }
+  return `Latest ${langLead} new release songs official`;
+}
+
+/** Converts a saved YouTube history or playlist entry back into a playable YouTubeMusicItem. */
+export function youtubeItemFromHistoryEntry(entry: YouTubeHistoryEntry): YouTubeMusicItem {
+  return {
+    videoId: entry.videoId,
+    title: entry.title,
+    channelTitle: entry.channelTitle,
+    channelId: '',
+    thumbnail: entry.thumbnail,
+    publishedAt: '',
+    durationSec: entry.durationSec,
+    isShort: false,
+    isLive: false,
+    embeddable: true,
+    viewCount: 0,
+    viewsLabel: '',
+    watchUrl: entry.watchUrl,
+    regionCode: entry.regionCode || 'IN',
+    source: 'youtube',
+    isOfficialChannel: true,
+  };
+}
+
+export interface RankYouTubeOptions {
+  excludePlayed?: boolean;
+  filterUnrequestedRegions?: boolean;
+  era?: MusicEraFilter;
+}
+
 /**
  * Instagram-style Multi-Stage Recommendation Pipeline:
- * 1) Filter out Not Interested tracks
- * 2) Hybrid weighted scoring across Taste, Mood Similarity, Official Quality, Collaborative/Search, and Freshness
+ * 1) Filter out Not Interested, unwanted regional tracks, and (optionally) already-played songs
+ * 2) Hybrid weighted scoring across Taste, Mood Similarity, Official Quality, Collaborative/Search, and Era Freshness
  * 3) Final Artist Diversity reranking so no single artist floods back-to-back slots
  */
 export function rankYouTubeItemsByTaste(
@@ -613,15 +751,29 @@ export function rankYouTubeItemsByTaste(
   ytHistory: YouTubeHistoryEntry[],
   musicLanguages: string[],
   tastePersonalization: boolean,
+  options: RankYouTubeOptions = {},
 ): YouTubeMusicItem[] {
-  if (items.length <= 1) return items;
+  if (items.length === 0) return items;
+
+  const {
+    excludePlayed = false,
+    filterUnrequestedRegions = true,
+    era = 'latest',
+  } = options;
 
   const activity = getUserActivityState();
   const notInterestedSet = new Set(activity.notInterestedIds);
   const notInterestedArtistSet = new Set(activity.notInterestedArtists);
+  const playedSet = new Set(ytHistory.map((h) => h.videoId));
 
-  const candidates = items.filter((item) => !notInterestedSet.has(item.videoId));
-  if (candidates.length === 0) return items;
+  let candidates = items.filter((item) => !notInterestedSet.has(item.videoId));
+  if (filterUnrequestedRegions) {
+    candidates = filterUnwantedRegionalYouTubeItems(candidates, musicLanguages);
+  }
+  if (excludePlayed) {
+    candidates = candidates.filter((item) => !playedSet.has(item.videoId));
+  }
+  if (candidates.length === 0) return excludePlayed ? [] : items;
 
   const activeLangKeys = resolveActiveLanguages(musicLanguages).map((l) => l.key);
   const likedSet = new Set(activity.likedVideoIds);
@@ -651,7 +803,7 @@ export function rankYouTubeItemsByTaste(
         if (recentArtistTokens.some((tok) => hay.includes(tok))) tasteRaw += 0.35;
       }
       if (activeLangKeys.some((key) => LANGUAGE_HINTS[key]?.test(hay))) {
-        tasteRaw += 0.35;
+        tasteRaw += 0.4;
       }
       const tasteScore = Math.min(1, tasteRaw);
 
@@ -671,18 +823,31 @@ export function rankYouTubeItemsByTaste(
       const viewScore = item.viewCount > 0 ? Math.min(0.5, Math.log10(item.viewCount + 1) / 16) : 0.15;
       const officialScore = (item.isOfficialChannel ? 0.5 : 0) + viewScore;
 
-      // 5. Freshness & Skip/Not-Interested Penalties
-      const freshnessScore = item.videoId === lastPlayedId ? 0 : 0.8;
+      // 5. Era & Release Freshness [0..1]
+      let freshnessScore = item.videoId === lastPlayedId ? 0 : 0.55;
+      const pubMs = item.publishedAt ? Date.parse(item.publishedAt) : NaN;
+      if (Number.isFinite(pubMs)) {
+        const pubYear = new Date(pubMs).getUTCFullYear();
+        const ageDays = Math.max(0, (Date.now() - pubMs) / 86_400_000);
+        if (era === 'latest') {
+          freshnessScore = ageDays <= 90 ? 1.0 : ageDays <= 365 ? 0.8 : 0.35;
+        } else if (era === '2021-2024') {
+          freshnessScore = pubYear >= 2021 && pubYear <= 2024 ? 1.0 : 0.2;
+        } else if (era === 'classic-2021') {
+          freshnessScore = pubYear <= 2021 ? 1.0 : 0.15;
+        }
+      }
+
       const skipCount = activity.skippedCounts[item.videoId] || 0;
       const skipPenalty =
         skipCount * 0.35 + (notInterestedArtistSet.has(artistKey) ? 0.5 : 0);
 
       const finalScore =
-        0.32 * tasteScore +
-        0.2 * moodScore +
-        0.18 * collabScore +
-        0.2 * officialScore +
-        0.1 * freshnessScore -
+        0.28 * tasteScore +
+        0.18 * moodScore +
+        0.14 * collabScore +
+        0.22 * officialScore +
+        0.18 * freshnessScore -
         skipPenalty;
 
       return { item, idx, artistKey, finalScore };
@@ -704,6 +869,217 @@ export function rankYouTubeItemsByTaste(
     }
     const [chosen] = pool.splice(pickIndex, 1);
     if (chosen) result.push(chosen.item);
+  }
+
+  return result;
+}
+
+// ==================== Custom Media Playlists & Public Profiles ====================
+
+function emitPlaylistUpdate(): void {
+  window.dispatchEvent(new CustomEvent('dhun:media-playlists-updated'));
+}
+
+export function isLikedProfilePublic(): boolean {
+  try {
+    const raw = localStorage.getItem(LIKED_PROFILE_PUBLIC_KEY);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function setLikedProfilePublic(isPublic: boolean): boolean {
+  try {
+    localStorage.setItem(LIKED_PROFILE_PUBLIC_KEY, String(isPublic));
+    emitPlaylistUpdate();
+  } catch {
+    // Ignore storage errors
+  }
+  return isPublic;
+}
+
+export function getUserMediaPlaylists(): UserMediaPlaylist[] {
+  try {
+    const raw = localStorage.getItem(USER_MEDIA_PLAYLISTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is UserMediaPlaylist =>
+        Boolean(p && typeof p === 'object' && 'id' in p && 'name' in p && Array.isArray((p as UserMediaPlaylist).tracks)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveUserMediaPlaylists(playlists: UserMediaPlaylist[]): void {
+  try {
+    localStorage.setItem(USER_MEDIA_PLAYLISTS_KEY, JSON.stringify(playlists));
+    emitPlaylistUpdate();
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function createUserMediaPlaylist(
+  name: string,
+  ownerName: string,
+  isPublic = true,
+  initialTrack?: YouTubeMusicItem,
+): UserMediaPlaylist {
+  const cleanName = name.trim() || 'My Mix';
+  const now = Date.now();
+  const next: UserMediaPlaylist = {
+    id: `mpl-${now}`,
+    name: cleanName,
+    ownerName: ownerName.trim() || 'Dhun Listener',
+    isPublic,
+    createdAt: now,
+    updatedAt: now,
+    tracks: initialTrack ? [toYouTubeHistoryEntry(initialTrack)] : [],
+  };
+  const current = getUserMediaPlaylists();
+  saveUserMediaPlaylists([next, ...current].slice(0, 40));
+  return next;
+}
+
+export function addTrackToMediaPlaylist(
+  playlistId: string,
+  item: YouTubeMusicItem,
+): UserMediaPlaylist[] {
+  const current = getUserMediaPlaylists();
+  const entry = toYouTubeHistoryEntry(item);
+  const next = current.map((pl) => {
+    if (pl.id !== playlistId) return pl;
+    const deduped = [entry, ...pl.tracks.filter((t) => t.videoId !== item.videoId)].slice(0, 100);
+    return { ...pl, updatedAt: Date.now(), tracks: deduped };
+  });
+  saveUserMediaPlaylists(next);
+  return next;
+}
+
+export function removeTrackFromMediaPlaylist(
+  playlistId: string,
+  videoId: string,
+): UserMediaPlaylist[] {
+  const next = getUserMediaPlaylists().map((pl) =>
+    pl.id !== playlistId
+      ? pl
+      : { ...pl, updatedAt: Date.now(), tracks: pl.tracks.filter((t) => t.videoId !== videoId) },
+  );
+  saveUserMediaPlaylists(next);
+  return next;
+}
+
+export function toggleMediaPlaylistPublic(playlistId: string): UserMediaPlaylist[] {
+  const next = getUserMediaPlaylists().map((pl) =>
+    pl.id !== playlistId ? pl : { ...pl, isPublic: !pl.isPublic, updatedAt: Date.now() },
+  );
+  saveUserMediaPlaylists(next);
+  return next;
+}
+
+export function renameUserMediaPlaylist(
+  playlistId: string,
+  newName: string,
+): UserMediaPlaylist[] {
+  const clean = newName.trim();
+  if (!clean) return getUserMediaPlaylists();
+  const next = getUserMediaPlaylists().map((pl) =>
+    pl.id !== playlistId ? pl : { ...pl, name: clean, updatedAt: Date.now() },
+  );
+  saveUserMediaPlaylists(next);
+  return next;
+}
+
+export function deleteUserMediaPlaylist(playlistId: string): UserMediaPlaylist[] {
+  const next = getUserMediaPlaylists().filter((pl) => pl.id !== playlistId);
+  saveUserMediaPlaylists(next);
+  return next;
+}
+
+/**
+ * Builds the bottom-of-Home Suggested Public Playlists showcase:
+ * combines the user's Public Liked Songs Profile, Public custom playlists, and curated mixes from verified live tracks.
+ */
+export function buildSuggestedPublicPlaylists(
+  ownerName: string,
+  trendingPool: YouTubeMusicItem[],
+): UserMediaPlaylist[] {
+  const act = getUserActivityState();
+  const userPlaylists = getUserMediaPlaylists();
+  const result: UserMediaPlaylist[] = [];
+
+  if (isLikedProfilePublic() && act.likedVideos.length > 0) {
+    result.push({
+      id: LIKED_MEDIA_PLAYLIST_ID,
+      name: `${ownerName || 'My'} Liked Hits`,
+      ownerName: ownerName || 'You',
+      isPublic: true,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      tracks: act.likedVideos,
+    });
+  }
+
+  for (const pl of userPlaylists) {
+    if (pl.isPublic) result.push(pl);
+  }
+
+  const normalizedPool = trendingPool.map(toYouTubeHistoryEntry);
+  const bollywoodTracks = trendingPool
+    .filter((i) => /hindi|bollywood|t-series|zee music|sony music india|saregama|yrf/i.test(`${i.title} ${i.channelTitle}`))
+    .slice(0, 8)
+    .map(toYouTubeHistoryEntry);
+  const punjabiOrPop = trendingPool
+    .filter((i) => /punjabi|speed records|desi melodies|pop|vevo|english/i.test(`${i.title} ${i.channelTitle}`))
+    .slice(0, 8)
+    .map(toYouTubeHistoryEntry);
+
+  const communitySeeds: Array<{
+    id: string;
+    name: string;
+    ownerName: string;
+    tracks: YouTubeHistoryEntry[];
+    discoveryQuery: string;
+  }> = [
+    {
+      id: 'community-new-drops',
+      name: 'Bollywood New Drops',
+      ownerName: 'Riya M. · Public',
+      tracks: bollywoodTracks.length >= 2 ? bollywoodTracks : normalizedPool.slice(0, 6),
+      discoveryQuery: 'Latest Hindi Bollywood New Songs official',
+    },
+    {
+      id: 'community-drive-mix',
+      name: 'Punjabi & Pop Drive',
+      ownerName: 'Kabir S. · Public',
+      tracks: punjabiOrPop.length >= 2 ? punjabiOrPop : normalizedPool.slice(2, 8),
+      discoveryQuery: 'Latest Punjabi Pop Hit Songs official',
+    },
+    {
+      id: 'community-arijit-sufi',
+      name: 'Romantic & Late Night',
+      ownerName: 'Ananya D. · Public',
+      tracks: normalizedPool.filter((t) => MOOD_PATTERNS.romantic.test(t.title)).slice(0, 6),
+      discoveryQuery: 'Arijit Singh Atif Aslam Romantic Hit Songs',
+    },
+  ];
+
+  for (const seed of communitySeeds) {
+    result.push({
+      id: seed.id,
+      name: seed.name,
+      ownerName: seed.ownerName,
+      isPublic: true,
+      createdAt: 0,
+      updatedAt: 0,
+      tracks: seed.tracks,
+      isCommunityCurated: true,
+      discoveryQuery: seed.discoveryQuery,
+    });
   }
 
   return result;

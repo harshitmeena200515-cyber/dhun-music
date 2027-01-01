@@ -266,24 +266,44 @@ function isOfficialMusicChannel(channelTitle: string): boolean {
   return OFFICIAL_CHANNEL_RE.test(channelTitle);
 }
 
-function scoreOfficialMusicItem(item: NormalizedYouTubeItem, rawQuery: string): number {
+function scoreOfficialMusicItem(
+  item: NormalizedYouTubeItem,
+  rawQuery: string,
+  era: string = 'latest',
+): number {
   let score = 0;
-  const qLower = rawQuery.toLowerCase();
+  const qLower = rawQuery.trim().toLowerCase();
   const titleLower = item.title.toLowerCase();
   const channelLower = item.channelTitle.toLowerCase();
 
-  if (item.isOfficialChannel) score += 70;
+  if (qLower.length >= 2) {
+    const tokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
+    const hits = tokens.filter((t) => titleLower.includes(t) || channelLower.includes(t)).length;
+    if (titleLower.includes(qLower)) score += 60;
+    else if (tokens.length > 0) score += Math.round((hits / tokens.length) * 45);
+  }
+
+  if (item.isOfficialChannel) score += 65;
   if (/-\s*topic$/i.test(item.channelTitle) || /vevo$/i.test(channelLower)) score += 22;
   if (/(official\s*(music\s*)?video|official\s*audio|lyrical|full\s*video|song)/i.test(titleLower)) {
     score += 22;
   }
 
-  // Freshness boost for popular new releases from genuine artists & labels (within last 90 / 180 days)
-  if (item.publishedAt && (item.isOfficialChannel || item.viewCount >= 500_000)) {
-    const ageDays = (Date.now() - Date.parse(item.publishedAt)) / 86_400_000;
-    if (Number.isFinite(ageDays) && ageDays >= 0) {
-      if (ageDays <= 90) score += 26;
-      else if (ageDays <= 180) score += 14;
+  // Era-aware release freshness boost
+  if (item.publishedAt) {
+    const pubMs = Date.parse(item.publishedAt);
+    const ageDays = (Date.now() - pubMs) / 86_400_000;
+    const pubYear = Number.isFinite(pubMs) ? new Date(pubMs).getUTCFullYear() : 0;
+    if (era === '2021-2024') {
+      if (pubYear >= 2021 && pubYear <= 2024) score += 45;
+    } else if (era === 'classic-2021') {
+      if (pubYear > 0 && pubYear <= 2021) score += 45;
+    } else if (item.isOfficialChannel || item.viewCount >= 500_000) {
+      if (Number.isFinite(ageDays) && ageDays >= 0) {
+        if (ageDays <= 30) score += 38;
+        else if (ageDays <= 90) score += 26;
+        else if (ageDays <= 180) score += 14;
+      }
     }
   }
 
@@ -303,6 +323,34 @@ function scoreOfficialMusicItem(item: NormalizedYouTubeItem, rawQuery: string): 
   }
 
   return score;
+}
+
+const SERVER_REGIONAL_FILTERS: Array<{ key: string; re: RegExp }> = [
+  {
+    key: 'telugu',
+    re: /[\u0C00-\u0C7F]|\b(telugu|tollywood|t-series\s*telugu|saregama\s*telugu|aditya\s*music|lahari\s*music|mango\s*music|geetha\s*arts|mythri|allu\s*arjun|mahesh\s*babu|prabhas|jr\s*ntr|ram\s*charan|pawan\s*kalyan)\b/i,
+  },
+  {
+    key: 'tamil',
+    re: /[\u0B80-\u0BFF]|\b(tamil|kollywood|sony\s*music\s*south|saregama\s*tamil|think\s*music|anirudh|thalapathy|dhanush|ilayaraja)\b/i,
+  },
+  {
+    key: 'malayalam',
+    re: /[\u0D00-\u0D7F]|\b(malayalam|mollywood|saregama\s*malayalam|manorama\s*music|satyam\s*audios|mohanlal|mammootty|dulquer)\b/i,
+  },
+  {
+    key: 'kannada',
+    re: /[\u0C80-\u0CFF]|\b(kannada|sandalwood|anand\s*audio|jhankar\s*music|ashwini\s*recording|saregama\s*kannada|kiccha)\b/i,
+  },
+  {
+    key: 'bhojpuri',
+    re: /\b(bhojpuri|wave\s*music|worldwide\s*records\s*bhojpuri|team\s*films|pawan\s*singh|khesari|nirahua|ritesh\s*pandey|amrapali|akanksha\s*dubey|arkestra|chhath)\b/i,
+  },
+];
+
+function sanitizeEra(raw: unknown): 'latest' | '2021-2024' | 'classic-2021' | 'all' {
+  if (raw === '2021-2024' || raw === 'classic-2021' || raw === 'all') return raw;
+  return 'latest';
 }
 
 interface YouTubeApiVideoRecord {
@@ -534,7 +582,9 @@ export function createApiApp() {
     const regionCode = sanitizeRegion(req.query.region);
     const maxResults = sanitizeMaxResults(req.query.maxResults, 16, 25);
     const pageToken = sanitizePageToken(req.query.pageToken);
-    const cacheKey = `yt:trending:${regionCode}:${maxResults}:${pageToken || 'first'}`;
+    const langsParam = typeof req.query.langs === 'string' ? req.query.langs.toLowerCase().trim() : 'hindi,english,punjabi';
+    const era = sanitizeEra(req.query.era);
+    const cacheKey = `yt:trending:${regionCode}:${maxResults}:${langsParam || 'default'}:${era}:${pageToken || 'first'}`;
 
     const cached = getCached<{
       items: NormalizedYouTubeItem[];
@@ -558,14 +608,13 @@ export function createApiApp() {
     }
 
     try {
-      // Fetch 25 trending candidates (exact same 1 quota unit) and rank verified famous labels first
-      const fetchPoolSize = Math.max(maxResults, 25);
+      // Fetch 50 trending candidates (same 1 quota unit flat) so Hindi/English/Punjabi curation stays rich after regional filtering
       const url = new URL('https://www.googleapis.com/youtube/v3/videos');
       url.searchParams.set('part', 'snippet,contentDetails,statistics,status');
       url.searchParams.set('chart', 'mostPopular');
       url.searchParams.set('videoCategoryId', '10'); // Music category
       url.searchParams.set('regionCode', regionCode);
-      url.searchParams.set('maxResults', String(fetchPoolSize));
+      url.searchParams.set('maxResults', '50');
       if (pageToken) {
         url.searchParams.set('pageToken', pageToken);
       }
@@ -596,8 +645,20 @@ export function createApiApp() {
         .map((it) => normalizeYouTubeRecord(it, regionCode))
         .filter((it): it is NormalizedYouTubeItem => Boolean(it));
 
-      const items = [...rawItems]
-        .sort((a, b) => scoreOfficialMusicItem(b, '') - scoreOfficialMusicItem(a, ''))
+      const requestedLangSet = new Set(langsParam.split(',').map((s) => s.trim()).filter(Boolean));
+      const allowAllRegions = requestedLangSet.has('all');
+      const regionFiltered = allowAllRegions
+        ? rawItems
+        : rawItems.filter((item) => {
+            const hay = `${item.title} ${item.channelTitle}`;
+            return !SERVER_REGIONAL_FILTERS.some(
+              (rule) => !requestedLangSet.has(rule.key) && rule.re.test(hay),
+            );
+          });
+
+      const candidatePool = regionFiltered.length >= 4 ? regionFiltered : rawItems;
+      const items = [...candidatePool]
+        .sort((a, b) => scoreOfficialMusicItem(b, '', era) - scoreOfficialMusicItem(a, '', era))
         .slice(0, maxResults);
 
       const result = {
@@ -639,7 +700,8 @@ export function createApiApp() {
     const regionCode = sanitizeRegion(req.query.region);
     const maxResults = sanitizeMaxResults(req.query.maxResults, 12, 20);
     const pageToken = sanitizePageToken(req.query.pageToken);
-    const cacheKey = `yt:search:${regionCode}:${maxResults}:${pageToken || 'first'}:${q.toLowerCase()}`;
+    const era = sanitizeEra(req.query.era);
+    const cacheKey = `yt:search:${regionCode}:${maxResults}:${era}:${pageToken || 'first'}:${q.toLowerCase()}`;
 
     const cached = getCached<{
       items: NormalizedYouTubeItem[];
@@ -677,6 +739,12 @@ export function createApiApp() {
       searchUrl.searchParams.set('regionCode', regionCode);
       searchUrl.searchParams.set('maxResults', String(fetchPoolSize));
       searchUrl.searchParams.set('q', q);
+      if (era === '2021-2024') {
+        searchUrl.searchParams.set('publishedAfter', '2021-01-01T00:00:00Z');
+        searchUrl.searchParams.set('publishedBefore', '2024-12-31T23:59:59Z');
+      } else if (era === 'classic-2021') {
+        searchUrl.searchParams.set('publishedBefore', '2021-12-31T23:59:59Z');
+      }
       if (pageToken) {
         searchUrl.searchParams.set('pageToken', pageToken);
       }
@@ -729,11 +797,11 @@ export function createApiApp() {
             const norm = normalizeYouTubeRecord(rec, regionCode);
             if (norm) detailById.set(norm.videoId, norm);
           }
-          // Rank official music channels, official music videos, and high-view tracks first
+          // Rank official music channels, official music videos, exact query matches, and era fit first
           items = ids
             .map((id) => detailById.get(id))
             .filter((it): it is NormalizedYouTubeItem => Boolean(it))
-            .sort((a, b) => scoreOfficialMusicItem(b, q) - scoreOfficialMusicItem(a, q))
+            .sort((a, b) => scoreOfficialMusicItem(b, q, era) - scoreOfficialMusicItem(a, q, era))
             .slice(0, maxResults);
         } else {
           // Graceful fallback to snippet-only metadata if detail enrichment fails
